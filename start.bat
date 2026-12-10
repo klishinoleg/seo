@@ -45,8 +45,11 @@ if not exist "%VENV_PY%" (
 
 :deps
 if exist "%~dp0.venv\deps-ok.txt" goto run
-rem --isolated ignores a pip.ini / PIP_INDEX_URL that points to an unreachable mirror
-"%VENV_PY%" -m pip --isolated install --index-url https://pypi.org/simple -r requirements.txt
+rem Ignore every pip.ini (user, global, site) and index variables: they may point to unreachable mirrors
+set "PIP_CONFIG_FILE=nul"
+set "PIP_INDEX_URL="
+set "PIP_EXTRA_INDEX_URL="
+"%VENV_PY%" -m pip install --index-url https://pypi.org/simple -r requirements.txt
 if errorlevel 1 (
   echo Installing dependencies from https://pypi.org failed. Check the internet connection, VPN or proxy,
   echo then run start.bat again.
