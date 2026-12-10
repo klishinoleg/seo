@@ -13,7 +13,7 @@
 
 ## Установка (Windows)
 
-Нужен Python 3.11+.
+Нужен Python 3.11+ (`winget install Python.Python.3.12` или python.org с галочкой «Add python.exe to PATH»). `start.bat` сам ищет установленный Python, в том числе через `py` и в Anaconda/Miniconda.
 
 ```bat
 cd C:\ai\seo
