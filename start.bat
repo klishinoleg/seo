@@ -5,7 +5,7 @@ cd /d "%~dp0"
 chcp 65001 >nul
 
 set "VENV_PY=%~dp0.venv\Scripts\python.exe"
-if exist "%VENV_PY%" goto run
+if exist "%VENV_PY%" goto deps
 
 rem ---- find Python 3.11+ ----
 set "PY="
@@ -42,13 +42,18 @@ if not exist "%VENV_PY%" (
   pause
   exit /b 1
 )
-"%VENV_PY%" -m pip install --upgrade pip >nul
-"%VENV_PY%" -m pip install -r requirements.txt
+
+:deps
+if exist "%~dp0.venv\deps-ok.txt" goto run
+rem --isolated ignores a pip.ini / PIP_INDEX_URL that points to an unreachable mirror
+"%VENV_PY%" -m pip --isolated install --index-url https://pypi.org/simple -r requirements.txt
 if errorlevel 1 (
-  echo Installing dependencies failed. Delete the .venv folder and run start.bat again.
+  echo Installing dependencies from https://pypi.org failed. Check the internet connection, VPN or proxy,
+  echo then run start.bat again.
   pause
   exit /b 1
 )
+echo ok> "%~dp0.venv\deps-ok.txt"
 
 :run
 "%VENV_PY%" -m seo_dashboard serve
