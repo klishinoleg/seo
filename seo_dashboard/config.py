@@ -20,9 +20,10 @@ class Settings:
     resync_days: int            # recent days re-fetched every run (GSC data settles in 2-3 days)
     telegram_token: str | None
     telegram_chat_id: str | None
-    # Local hour of the daily automatic sync. GSC days are Pacific-time days: yesterday's PT day
-    # ends at 11:00 Moscow and its fresh numbers land a few hours later, so 14:00 MSK catches it.
-    sync_hour: int = 14
+    # Daily automatic sync: hour in sync_timezone (default 00:00 Central European time).
+    # Every run re-fetches the last resync_days days, so days GSC was still filling get completed.
+    sync_hour: int = 0
+    sync_timezone: tzinfo | None = None  # None: use timezone
 
     @property
     def db_path(self) -> Path:
@@ -53,6 +54,8 @@ def _zone(name: str) -> tzinfo:
         # Windows has no system tz database; without the tzdata package fall back for Moscow.
         if name == "Europe/Moscow":
             return timezone(timedelta(hours=3), "MSK")
+        if name == "Europe/Berlin":  # no DST without tzdata: winter offset
+            return timezone(timedelta(hours=1), "CET")
         raise
 
 
@@ -69,7 +72,8 @@ def load_settings() -> Settings:
         resync_days=_int("SEO_RESYNC_DAYS", 5),
         telegram_token=os.environ.get("SEO_TELEGRAM_TOKEN") or None,
         telegram_chat_id=os.environ.get("SEO_TELEGRAM_CHAT_ID") or None,
-        sync_hour=min(23, max(0, _int("SEO_SYNC_HOUR", 14))),
+        sync_hour=min(23, max(0, _int("SEO_SYNC_HOUR", 0))),
+        sync_timezone=_zone(os.environ.get("SEO_SYNC_TIMEZONE", "Europe/Berlin")),
     )
 
 

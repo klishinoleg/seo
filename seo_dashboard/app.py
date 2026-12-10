@@ -62,19 +62,21 @@ def run_performance_sync(state: State) -> dict[str, Any]:
 
 
 def scheduled_run_due(settings: Settings, now: datetime, last_finished_start: str | None) -> bool:
-    """True once a day: from settings.sync_hour (local time) until a run started after that hour finishes."""
+    """True once a day: from settings.sync_hour (in the sync time zone) until a run started after it finishes."""
+    zone = settings.sync_timezone or settings.timezone
+    now = now.astimezone(zone)
     target = now.replace(hour=settings.sync_hour, minute=0, second=0, microsecond=0)
     if now < target:
         return False
     if not last_finished_start:
         return True
-    return datetime.fromisoformat(last_finished_start).astimezone(settings.timezone) < target
+    return datetime.fromisoformat(last_finished_start).astimezone(zone) < target
 
 
 def _scheduler(state: State, stop: threading.Event) -> None:
     """Runs the performance sync once per local day at settings.sync_hour while the server is up."""
     while not stop.wait(60):
-        now = datetime.now(state.settings.timezone)
+        now = datetime.now(state.settings.sync_timezone or state.settings.timezone)
         if state.sync_running or not state.settings.oauth_token_path.exists():
             continue
         c = connect(state.settings.db_path, init=False)
@@ -133,6 +135,7 @@ def create_app(settings: Settings | None = None, scheduler: bool = True) -> Fast
             "data_dir": str(state.settings.data_dir),
             "telegram": bool(state.settings.telegram_token and state.settings.telegram_chat_id),
             "sync_hour": state.settings.sync_hour,
+            "sync_timezone": str(state.settings.sync_timezone or state.settings.timezone),
         }
 
     @app.post("/api/sync")

@@ -196,14 +196,17 @@ def test_breakdown_by_country_per_day(conn, settings):
     assert one["series"][0]["clicks"] == [20] * 5
 
 
-def test_scheduled_run_once_a_day_after_sync_hour(settings):
+def test_scheduled_run_once_a_day_at_midnight_cet(settings):
+    from dataclasses import replace
     from datetime import datetime
     from seo_dashboard.app import scheduled_run_due
 
-    tz = settings.timezone
-    at = lambda h, d=10: datetime(2026, 12, d, h, 30, tzinfo=tz)
-    assert not scheduled_run_due(settings, at(13), None)                 # before 14:00
-    assert scheduled_run_due(settings, at(14), None)                     # first run ever
-    assert scheduled_run_due(settings, at(15), at(9).isoformat())        # a manual run in the morning doesn't count
-    assert not scheduled_run_due(settings, at(15), at(14).isoformat())   # already ran today
-    assert scheduled_run_due(settings, at(14, 11), at(14).isoformat())   # next day
+    cet = ZoneInfo("Europe/Berlin")
+    s = replace(settings, sync_hour=0, sync_timezone=cet)
+    at = lambda h, m=30, d=10: datetime(2026, 12, d, h, m, tzinfo=cet)
+    assert scheduled_run_due(s, at(0, 1), None)                              # first run ever
+    assert not scheduled_run_due(s, at(0, 5), at(0, 1).isoformat())          # already ran after midnight
+    assert scheduled_run_due(s, at(0, 5), at(23, 0, d=9).isoformat())        # last run was yesterday evening
+    moscow_now = datetime(2026, 12, 10, 2, 30, tzinfo=settings.timezone)     # 00:30 CET
+    assert scheduled_run_due(s, moscow_now, at(23, 0, d=9).isoformat())
+    assert not scheduled_run_due(s, at(23, 59, d=10), at(0, 1).isoformat())
