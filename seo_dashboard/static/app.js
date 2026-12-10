@@ -336,7 +336,7 @@ function drawDomains() {
     const share = r.age_days === null ? 0 : (max ? r.age_days / max : 1);
     return el('tr', {class: r.status},
       el('td', {class: 'dom'},
-        el('a', {href: `https://${r.domain}/`, target: '_blank', rel: 'noreferrer', text: r.domain}),
+        el('a', {href: gscUrl('links/drilldown', data.gsc, `&type=DOMAIN&target=&domain=${encodeURIComponent(r.domain)}`) || `https://${r.domain}/`, target: '_blank', rel: 'noreferrer', text: r.domain, title: 'Ссылки с этого домена в Search Console'}),
         r.status ? el('span', {class: `chip ${r.status}`, text: r.status === 'new' ? 'новый' : 'пропал'}) : null,
         el('div', {class: 'age', title: r.age_days === null ? '' : `Возраст ${r.age_days} дн. · ${Math.round(share * 100)}% от самого старого`},
           el('i', {style: `width:${(share * 100).toFixed(1)}%`}))),
