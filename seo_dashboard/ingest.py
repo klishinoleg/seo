@@ -190,3 +190,95 @@ def ingest_index(conn: sqlite3.Connection, settings: Settings, payload: dict[str
     except ValueError as error:
         raise IngestError(str(error)) from error
     return {"site_url": site_url, "day": day, "indexed": indexed, "not_indexed": not_indexed, "reasons": len(clean)}
+
+
+def _domains(rows: Any) -> dict[str, tuple[int, int]]:
+    if not isinstance(rows, list):
+        raise IngestError("domains must be a list")
+    out: dict[str, tuple[int, int]] = {}
+    for row in rows:
+        domain = str(row.get("domain", "")).strip().lower().rstrip(".")
+        if not DOMAIN_RE.match(domain):
+            raise IngestError(f"bad domain: {domain!r}")
+        out[domain] = (_count(row.get("links"), "links"), _count(row.get("target_pages", 0), "target_pages"))
+    return out
+
+
+def ingest_link_history(conn: sqlite3.Connection, settings: Settings, payload: dict[str, Any]) -> dict[str, Any]:
+    """Import past daily snapshots kept by the extension, then recompute link updates in order.
+
+    Days already on the server are kept as they are (the dashboard's own collection wins).
+    Updates found only in imported history are marked as seen, so old news does not flood the feed.
+    """
+    site_url = payload.get("resource_id") or payload.get("site_url")
+    if not isinstance(site_url, str) or not site_url:
+        raise IngestError("resource_id is required")
+    days = payload.get("days")
+    if not isinstance(days, list) or len(days) > 5000:
+        raise IngestError("days must be a list")
+    first_seen = payload.get("first_seen") or {}
+    if not isinstance(first_seen, dict):
+        raise IngestError("first_seen must be an object")
+    parsed = []
+    for item in days:
+        if not isinstance(item, dict):
+            raise IngestError("each day must be an object")
+        day, captured_at = _capture_day(settings, item.get("captured_at"))
+        parsed.append((day, captured_at, bool(item.get("complete", True)),
+                       _count(item.get("total_links"), "total_links", optional=True), _domains(item.get("domains"))))
+    seen_days: dict[str, str] = {}
+    for domain, moment in first_seen.items():
+        domain = str(domain).strip().lower().rstrip(".")
+        if not DOMAIN_RE.match(domain) or not isinstance(moment, str):
+            raise IngestError(f"bad first_seen entry: {domain!r}")
+        seen_days[domain] = _capture_day(settings, moment)[0]
+    imported = skipped = 0
+    try:
+        with conn:
+            ensure_property(conn, site_url)
+            existing = {r[0] for r in conn.execute("SELECT day FROM link_snapshots WHERE site_url=?", (site_url,))}
+            for day, captured_at, complete, total, domains in sorted(parsed):
+                if day in existing:
+                    skipped += 1
+                    continue
+                existing.add(day)
+                snapshot_id = conn.execute(
+                    """INSERT INTO link_snapshots(site_url, day, captured_at, total_links, domain_count, domain_links, complete, source)
+                       VALUES (?,?,?,?,?,?,?,'history')""",
+                    (site_url, day, captured_at, total if total is not None else sum(v[0] for v in domains.values()),
+                     len(domains), sum(v[0] for v in domains.values()), int(complete))).lastrowid
+                conn.executemany("INSERT INTO link_domains(snapshot_id, domain, links, target_pages) VALUES (?,?,?,?)",
+                                 [(snapshot_id, d, v[0], v[1]) for d, v in domains.items()])
+                imported += 1
+            for domain, day in seen_days.items():
+                conn.execute(
+                    """INSERT INTO link_first_seen(site_url, domain, day) VALUES (?,?,?)
+                       ON CONFLICT(site_url, domain) DO UPDATE SET day=MIN(day, excluded.day)""",
+                    (site_url, domain, day))
+            updates = rebuild_link_updates(conn, site_url)
+    except ValueError as error:
+        raise IngestError(str(error)) from error
+    return {"site_url": site_url, "imported_days": imported, "skipped_days": skipped,
+            "first_seen": len(seen_days), "updates": updates}
+
+
+def rebuild_link_updates(conn: sqlite3.Connection, site_url: str) -> int:
+    """Recompute every link update of a property from its complete snapshots, oldest first."""
+    seen_before = {r[0]: (r[1], r[2]) for r in conn.execute(
+        "SELECT day, seen, notified_at FROM link_updates WHERE site_url=?", (site_url,))}
+    conn.execute("DELETE FROM link_events WHERE update_id IN (SELECT id FROM link_updates WHERE site_url=?)", (site_url,))
+    conn.execute("DELETE FROM link_updates WHERE site_url=?", (site_url,))
+    count = 0
+    for snap in conn.execute(
+            "SELECT id, day, total_links, source FROM link_snapshots WHERE site_url=? AND complete=1 ORDER BY day",
+            (site_url,)).fetchall():
+        domains = {r[0]: (r[1], r[2]) for r in conn.execute(
+            "SELECT domain, links, target_pages FROM link_domains WHERE snapshot_id=?", (snap["id"],))}
+        result = LinkResult(site_url, snap["day"], len(domains), None)
+        _diff(conn, site_url, snap["day"], snap["id"], snap["total_links"], domains, result)
+        if result.update:
+            count += 1
+            seen, notified = seen_before.get(snap["day"], (1 if snap["source"] == "history" else 0, None))
+            conn.execute("UPDATE link_updates SET seen=?, notified_at=? WHERE id=?",
+                         (seen, notified or (_now() if snap["source"] == "history" else None), result.update["id"]))
+    return count

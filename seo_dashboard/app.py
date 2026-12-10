@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from . import queries
 from .config import Settings, ingest_token, load_settings
 from .db import connect
-from .ingest import IngestError, ingest_index, ingest_links
+from .ingest import IngestError, ingest_index, ingest_link_history, ingest_links
 from .notify import notify_link_update
 
 log = logging.getLogger(__name__)
@@ -201,6 +201,13 @@ def create_app(settings: Settings | None = None, scheduler: bool = True) -> Fast
             raise HTTPException(422, str(error))
         return {"ok": True, "site_url": result.site_url, "day": result.day, "domains": result.domains,
                 "previous_day": result.previous_day, "update": result.update}
+
+    @app.post("/api/ingest/links/history", dependencies=[Depends(require_token)])
+    def post_link_history(payload: dict[str, Any] = Body(...), c=Depends(conn)):
+        try:
+            return {"ok": True, **ingest_link_history(c, state.settings, payload)}
+        except IngestError as error:
+            raise HTTPException(422, str(error))
 
     @app.post("/api/ingest/index", dependencies=[Depends(require_token)])
     def post_index(payload: dict[str, Any] = Body(...), c=Depends(conn)):

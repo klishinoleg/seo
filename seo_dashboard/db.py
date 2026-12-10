@@ -66,6 +66,14 @@ CREATE TABLE IF NOT EXISTS link_domains (
 );
 
 -- "Link update": the day the Links report changed compared with the previous snapshot.
+-- Earliest moment a referring domain was observed, including partial captures kept by the
+-- extension's own history (imported once); snapshots alone only know complete days.
+CREATE TABLE IF NOT EXISTS link_first_seen (
+    site_url    TEXT NOT NULL REFERENCES properties(site_url),
+    domain      TEXT NOT NULL,
+    day         TEXT NOT NULL,
+    PRIMARY KEY (site_url, domain)
+);
 CREATE TABLE IF NOT EXISTS link_updates (
     id              INTEGER PRIMARY KEY,
     site_url        TEXT NOT NULL REFERENCES properties(site_url),

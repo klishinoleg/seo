@@ -210,3 +210,30 @@ def test_scheduled_run_once_a_day_at_midnight_cet(settings):
     moscow_now = datetime(2026, 12, 10, 2, 30, tzinfo=settings.timezone)     # 00:30 CET
     assert scheduled_run_due(s, moscow_now, at(23, 0, d=9).isoformat())
     assert not scheduled_run_due(s, at(23, 59, d=10), at(0, 1).isoformat())
+
+
+def test_link_history_import_rebuilds_updates(conn, settings):
+    from seo_dashboard.ingest import ingest_link_history
+
+    site = "sc-domain:example.com"
+    # The dashboard's own collection today...
+    ingest_links(conn, settings, {"resource_id": site, "captured_at": "2026-12-10T10:00:00Z", "total_links": 9,
+                                  "domains": [{"domain": "a.com", "links": 7}, {"domain": "c.com", "links": 2}]})
+    # ...then the extension's older history arrives.
+    out = ingest_link_history(conn, settings, {
+        "resource_id": site,
+        "days": [{"captured_at": "2026-11-01T09:00:00Z", "domains": [{"domain": "a.com", "links": 5}, {"domain": "b.com", "links": 3}]},
+                 {"captured_at": "2026-11-20T09:00:00Z", "domains": [{"domain": "a.com", "links": 6}, {"domain": "b.com", "links": 3}]},
+                 {"captured_at": "2026-12-10T08:00:00Z", "domains": [{"domain": "zzz.com", "links": 1}]}],
+        "first_seen": {"a.com": "2026-10-15T12:00:00.000Z", "c.com": "2026-11-25T12:00:00.000Z"}})
+    assert (out["imported_days"], out["skipped_days"], out["updates"]) == (2, 1, 2)
+    ups = {r["day"]: dict(r) for r in conn.execute("SELECT * FROM link_updates")}
+    assert ups["2026-11-20"]["seen"] == 1 and ups["2026-12-10"]["seen"] == 0
+    assert (ups["2026-12-10"]["new_domains"], ups["2026-12-10"]["lost_domains"], ups["2026-12-10"]["previous_day"]) == (1, 1, "2026-11-20")
+    pid = conn.execute("SELECT id FROM projects WHERE domain='example.com'").fetchone()[0]
+    by = {r["domain"]: r for r in queries.links(conn, pid, days=3650)["domains"]}
+    assert by["a.com"]["first_seen"] == "2026-10-15" and by["c.com"]["first_seen"] == "2026-11-25"
+    assert by["a.com"]["delta"] == 1 and by["b.com"]["status"] == "lost"
+    # Importing again changes nothing.
+    again = ingest_link_history(conn, settings, {"resource_id": site, "days": [{"captured_at": "2026-11-01T09:00:00Z", "domains": []}]})
+    assert again["imported_days"] == 0 and conn.execute("SELECT COUNT(*) FROM link_updates").fetchone()[0] == 2

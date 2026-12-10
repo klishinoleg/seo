@@ -221,8 +221,10 @@ def _domain_table(conn: sqlite3.Connection, sites: list[str], since: str) -> dic
     now, prev, base = _snapshot_links(conn, ids_on(latest_day)), _snapshot_links(conn, ids_on(previous_day)), \
         _snapshot_links(conn, ids_on(base_day))
     first_seen = {r[0]: r[1] for r in conn.execute(
-        f"""SELECT d.domain, MIN(s.day) FROM link_domains d JOIN link_snapshots s ON s.id=d.snapshot_id
-            WHERE s.site_url IN ({marks}) GROUP BY d.domain""", sites)}
+        f"""SELECT domain, MIN(day) FROM (
+              SELECT d.domain, s.day FROM link_domains d JOIN link_snapshots s ON s.id=d.snapshot_id WHERE s.site_url IN ({marks})
+              UNION ALL SELECT domain, day FROM link_first_seen WHERE site_url IN ({marks}))
+            GROUP BY domain""", [*sites, *sites])}
     latest = date.fromisoformat(latest_day)
     rows = []
     for domain in sorted(set(now) | set(prev)):
