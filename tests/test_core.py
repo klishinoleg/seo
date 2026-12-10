@@ -70,8 +70,10 @@ class FakeClient:
 
 
 def test_sync_domain_property_with_subdomain_segments(conn, settings):
-    client = FakeClient(["sc-domain:example.com", "https://www.example.com/", "https://other.org/"], None)
+    client = FakeClient(["sc-domain:example.com", "https://www.example.com/", "https://other.org/",
+                         "sc-creator-profile:instagram.com/someone"], None)
     result = sync_all(conn, client, settings)
+    assert conn.execute("SELECT COUNT(*) FROM properties WHERE site_url LIKE 'sc-creator%'").fetchone()[0] == 0
     assert result["errors"] == []
     pid = conn.execute("SELECT id FROM projects WHERE domain='example.com'").fetchone()[0]
     mode, sources = project_sources(conn, pid)

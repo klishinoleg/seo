@@ -30,7 +30,12 @@ def sync_properties(conn: sqlite3.Connection, client: Client) -> int:
         for entry in entries:
             if entry.get("permissionLevel") == "siteUnverifiedUser":
                 continue
-            ensure_property(conn, entry["siteUrl"], entry.get("permissionLevel"), in_api=True)
+            try:
+                ensure_property(conn, entry["siteUrl"], entry.get("permissionLevel"), in_api=True)
+            except ValueError:
+                # e.g. sc-creator-profile:instagram.com/... has no web pages to report on
+                log.warning("skipping unsupported Search Console property: %s", entry.get("siteUrl"))
+                continue
             count += 1
     return count
 
