@@ -99,7 +99,7 @@ async function renderOverview() {
       el('code', {text: 'python -m seo_dashboard auth'}),
       ', затем нажмите «Обновить из API». Папка данных: ', el('code', {text: status.data_dir})));
   }
-  const projects = await api(`/api/projects?days=${state.days}`);
+  const projects = await projectList();
   const cards = $('#cards');
   const draw = filter => {
     cards.replaceChildren();
@@ -130,26 +130,34 @@ async function renderOverview() {
 }
 
 // ---------- project ----------
+// Project list cache: the overview query is the slowest call, and tab switches must not wait for it.
+const projectCache = {days: null, at: 0, list: null};
+async function projectList(fresh = false) {
+  if (!fresh && projectCache.list && projectCache.days === state.days && Date.now() - projectCache.at < 5 * 60000) return projectCache.list;
+  const list = await api(`/api/projects?days=${state.days}`);
+  Object.assign(projectCache, {days: state.days, at: Date.now(), list});
+  return list;
+}
+const current = {id: null, tab: null, loaded: new Set()};
+
 async function renderProject(id, tab) {
   const view = $('#view');
-  view.replaceChildren($('#tpl-project').content.cloneNode(true));
-  const projects = await api(`/api/projects?days=${state.days}`);
+  const projects = await projectList();
   const project = projects.find(p => p.id === id);
-  if (!project) { view.replaceChildren(el('div', {class: 'empty', text: 'Проект не найден'})); return; }
+  if (!project) { view.replaceChildren(el('div', {class: 'empty', text: 'Проект не найден'})); current.id = null; return; }
+  charts.forEach(c => c.destroy()); charts.clear();
+  view.replaceChildren($('#tpl-project').content.cloneNode(true));
+  Object.assign(current, {id, tab: null, loaded: new Set(), domain: project.domain});
   $('#p-title').textContent = project.domain;
-  document.title = `${project.domain} · ${TABS[tab]} · SEO`;
   for (const a of document.querySelectorAll('.ptabs a')) {
     a.href = `#/p/${id}/${a.dataset.tab}`;
     a.replaceChildren(icon(a.dataset.tab), TABS[a.dataset.tab]);
-    a.classList.toggle('active', a.dataset.tab === tab);
-    if (a.dataset.tab === tab) a.setAttribute('aria-current', 'page');
   }
-  for (const pane of document.querySelectorAll('[data-pane]')) pane.hidden = pane.dataset.pane !== tab;
   for (const s of project.segments) $('#p-segment').append(el('option', {value: s, text: s}));
   if (!project.segments.includes(state.segment)) state.segment = '';
   $('#p-segment').value = state.segment;
   $('#p-days').value = String(state.days);
-  const reload = () => loadProject(id, tab).catch(showError);
+  const reload = () => { current.loaded.clear(); showTab(current.tab); };
   $('#p-segment').addEventListener('change', e => { state.segment = e.target.value; state.pick = null; reload(); });
   $('#p-days').addEventListener('change', e => { state.days = Number(e.target.value); reload(); });
   for (const button of document.querySelectorAll('.tabs button')) button.addEventListener('click', () => {
@@ -162,12 +170,25 @@ async function renderProject(id, tab) {
   $('#bd-metric').addEventListener('change', e => { state.metric = e.target.value; loadBreakdown().catch(showError); });
   $('#bd-reset').addEventListener('click', () => { state.pick = null; drawTop(); loadBreakdown().catch(showError); });
   breakdownCtx = {id};
-  if (tab === 'links') {
-    $('#l-filter').addEventListener('input', e => { state.lfilter = e.target.value.trim().toLowerCase(); drawDomains(); });
-    $('#l-lost').addEventListener('change', e => { state.llost = e.target.checked; drawDomains(); });
-    $('#l-filter').value = state.lfilter; $('#l-lost').checked = state.llost;
+  $('#l-filter').addEventListener('input', e => { state.lfilter = e.target.value.trim().toLowerCase(); drawDomains(); });
+  $('#l-lost').addEventListener('change', e => { state.llost = e.target.checked; drawDomains(); });
+  $('#l-filter').value = state.lfilter; $('#l-lost').checked = state.llost;
+  await showTab(tab);
+}
+
+// Switching tabs only toggles panes; each pane loads its data once per segment/period.
+async function showTab(tab) {
+  current.tab = tab;
+  document.title = `${current.domain} · ${TABS[tab]} · SEO`;
+  for (const a of document.querySelectorAll('.ptabs a')) {
+    a.classList.toggle('active', a.dataset.tab === tab);
+    if (a.dataset.tab === tab) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   }
-  await loadProject(id, tab);
+  for (const pane of document.querySelectorAll('[data-pane]')) pane.hidden = pane.dataset.pane !== tab;
+  if (current.loaded.has(tab)) return;
+  current.loaded.add(tab);
+  try { await loadProject(current.id, tab); }
+  catch (error) { current.loaded.delete(tab); showError(error); }
 }
 
 let lastPerf = null;
@@ -452,7 +473,7 @@ async function pollProgress() {
   renderProgress(p);
   if (!p.running && syncTimer) {
     clearInterval(syncTimer); syncTimer = null;
-    loadStatus(); route();
+    loadStatus(); projectCache.list = null; route(true);
   }
   return p;
 }
@@ -478,12 +499,12 @@ $('#feed-seen').addEventListener('click', async () => { await api('/api/link-upd
 function showError(error) {
   $('#view').replaceChildren(el('div', {class: 'empty', text: `Ошибка: ${error.message}`}));
 }
-function route() {
-  charts.forEach(c => c.destroy()); charts.clear();
+function route(force = false) {
   const match = location.hash.match(/^#\/p\/(\d+)(?:\/(perf|links|index))?/);
-  if (!match) document.title = 'SEO · Search Console';
+  if (match && !force && current.id === Number(match[1]) && $('#p-title')) { showTab(match[2] || 'perf'); return; }
+  if (!match) { current.id = null; document.title = 'SEO · Search Console'; charts.forEach(c => c.destroy()); charts.clear(); }
   (match ? renderProject(Number(match[1]), match[2] || 'perf') : renderOverview()).catch(showError);
 }
-window.addEventListener('hashchange', route);
+window.addEventListener('hashchange', () => route());
 route(); loadFeed(); loadStatus();
 setInterval(() => { loadFeed(); loadStatus(); }, 60000);
