@@ -32,6 +32,8 @@ class State:
         self.token = ingest_token(settings)
         self.sync_running = False
         self.sync_error: str | None = None
+        from .sync import SyncProgress
+        self.progress = SyncProgress()
 
 
 def run_performance_sync(state: State) -> dict[str, Any]:
@@ -42,15 +44,17 @@ def run_performance_sync(state: State) -> dict[str, Any]:
         return {"started": False, "reason": "already running"}
     state.sync_running = True
     state.sync_error = None
+    state.progress.start()
     try:
         client = GscClient(state.settings)
         conn = connect(state.settings.db_path)  # own connection: the sync is long
         try:
-            return sync_all(conn, client, state.settings)
+            return sync_all(conn, client, state.settings, progress=state.progress)
         finally:
             conn.close()
     except Exception as error:
         state.sync_error = str(error)
+        state.progress.finish(str(error))
         log.exception("performance sync failed")
         return {"started": True, "error": str(error)}
     finally:
@@ -123,8 +127,13 @@ def create_app(settings: Settings | None = None, scheduler: bool = True) -> Fast
     def start_sync():
         if state.sync_running:
             return {"started": False, "reason": "already running"}
+        state.progress.start()  # visible to the very next progress poll
         threading.Thread(target=run_performance_sync, args=(state,), daemon=True).start()
         return {"started": True}
+
+    @app.get("/api/sync/progress")
+    def sync_progress():
+        return state.progress.snapshot()
 
     @app.get("/api/projects")
     def projects(days: int = Query(28, ge=1, le=500), c=Depends(conn)):

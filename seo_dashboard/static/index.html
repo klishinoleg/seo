@@ -12,7 +12,7 @@
   <a href="#/" class="brand">SEO<span>·</span>Search Console</a>
   <div class="top-right">
     <button id="feed-toggle" class="ghost" title="Ссылочные апдейты">🔗 Апдейты <b id="feed-badge" hidden></b></button>
-    <span id="sync-status" class="muted"></span>
+    <button id="sync-status" class="linklike muted" title="Показать ход обновления"></button>
     <button id="sync-now">Обновить из API</button>
   </div>
 </header>
@@ -22,6 +22,18 @@
   <ol id="feed-list"></ol>
 </aside>
 <main id="view"></main>
+<dialog id="sync-dialog" class="sync-dialog" aria-labelledby="sd-title">
+  <div class="sd-head">
+    <h2 id="sd-title">Обновление из Search Console</h2>
+    <button id="sd-close" class="ghost" aria-label="Закрыть">✕</button>
+  </div>
+  <p id="sd-summary" class="muted"></p>
+  <div class="bar big" role="progressbar" aria-labelledby="sd-summary"><i id="sd-bar"></i></div>
+  <p id="sd-error" class="sd-error" hidden></p>
+  <ol id="sd-list" class="sd-list"></ol>
+  <div class="sd-foot"><span class="muted">Окно можно закрыть: загрузка продолжится, ход виден по кнопке статуса вверху.</span>
+    <button id="sd-ok">Закрыть</button></div>
+</dialog>
 <template id="tpl-overview">
   <section class="filters"><label>Период <select id="ov-days">
     <option value="7">7 дней</option><option value="28" selected>28 дней</option><option value="90">3 месяца</option>

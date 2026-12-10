@@ -251,17 +251,83 @@ async function loadFeed() {
 async function loadStatus() {
   const s = await api('/api/status');
   const last = s.last_sync;
-  $('#sync-status').textContent = s.sync_running ? 'Идёт загрузка из API…' :
+  const button = $('#sync-status');
+  button.classList.toggle('running', s.sync_running);
+  button.replaceChildren(...(s.sync_running ? [el('span', {class: 'spin'}), ' Идёт загрузка из API — подробнее'] : [
     s.sync_error ? `Ошибка: ${s.sync_error.slice(0, 120)}` :
-    last ? `API: ${new Date(last.started_at).toLocaleString('ru-RU')}${last.ok ? '' : ' (с ошибками)'}` : 'API ещё не загружался';
+    last ? `API: ${new Date(last.started_at).toLocaleString('ru-RU')}${last.ok ? '' : ' (с ошибками)'}` : 'API ещё не загружался']));
   $('#sync-now').disabled = s.sync_running || !s.google_connected;
+  if (s.sync_running) watchSync();
   return s;
 }
+
+// ---------- sync progress dialog ----------
+const STATUS = {
+  pending: {ico: '○', text: 'в очереди'}, running: {ico: null, text: 'загружается'},
+  done: {ico: '✓', text: 'готово'}, error: {ico: '⚠', text: 'ошибка'}, skipped: {ico: '–', text: 'пропущен'},
+};
+let syncTimer = null;
+function duration(from, to) {
+  if (!from) return '';
+  const sec = Math.max(0, Math.round(((to ? new Date(to) : new Date()) - new Date(from)) / 1000));
+  return sec < 60 ? `${sec} с` : `${Math.floor(sec / 60)} мин ${sec % 60} с`;
+}
+function renderProgress(p) {
+  const list = p.projects || [];
+  const finished = list.filter(x => ['done', 'error', 'skipped'].includes(x.status)).length;
+  const errors = list.filter(x => x.status === 'error').length;
+  const current = list.find(x => x.status === 'running');
+  // Overall share: finished projects plus the share of the one that is loading now.
+  const share = list.length ? (finished + (current && current.total ? current.done / current.total : 0)) / list.length : 0;
+  $('#sd-bar').style.width = `${(p.running ? share : (p.stage === 'idle' ? 0 : 1)) * 100}%`;
+  $('#sd-summary').textContent =
+    p.stage === 'idle' ? 'Обновление ещё не запускалось.' :
+    p.stage === 'properties' ? 'Получаю список ресурсов из Search Console…' :
+    p.running ? `Проекты: ${finished} из ${list.length}${errors ? `, ошибок: ${errors}` : ''} · идёт ${duration(p.started_at)}` :
+    p.stage === 'error' ? 'Обновление остановилось с ошибкой.' :
+    `Готово: ${list.length - errors} из ${list.length} проектов${errors ? `, ошибок: ${errors}` : ''} · ${duration(p.started_at, p.finished_at)}`;
+  $('#sd-error').hidden = !p.error;
+  $('#sd-error').textContent = p.error || '';
+  $('#sd-ok').textContent = p.running ? 'Свернуть' : 'Закрыть';
+  $('#sd-list').replaceChildren(...list.map(x => {
+    const st = STATUS[x.status] || STATUS.pending;
+    const meta = x.status === 'running' ? `${x.total ? `${x.done}/${x.total} запросов · ` : ''}${duration(x.started_at)}` :
+      x.status === 'done' ? `${st.text} · ${duration(x.started_at, x.finished_at)}` : st.text;
+    const sub = x.status === 'error' ? x.error : x.status === 'running' ? x.detail : x.status === 'skipped' ? x.detail : '';
+    return el('li', {class: x.status},
+      el('span', {class: 'ico', 'aria-hidden': 'true'}, st.ico ?? el('span', {class: 'spin'})),
+      el('span', {class: 'name', text: x.domain}),
+      el('span', {class: 'meta', text: meta}),
+      sub ? el('span', {class: 'sub', text: sub}) : null,
+      x.status === 'running' && x.total ? el('div', {class: 'bar'}, el('i', {style: `width:${x.done / x.total * 100}%`})) : null);
+  }));
+  current && $('#sync-dialog').open && $('#sd-list').querySelector('li.running')?.scrollIntoView({block: 'nearest'});
+}
+async function pollProgress() {
+  const p = await api('/api/sync/progress');
+  renderProgress(p);
+  if (!p.running && syncTimer) {
+    clearInterval(syncTimer); syncTimer = null;
+    loadStatus(); route();
+  }
+  return p;
+}
+function watchSync() {
+  if (!syncTimer) syncTimer = setInterval(() => pollProgress().catch(() => {}), 1500);
+}
+function openProgress() {
+  const dialog = $('#sync-dialog');
+  if (!dialog.open) dialog.showModal();
+  pollProgress().then(p => { if (p.running) watchSync(); }).catch(error => { $('#sd-summary').textContent = `Ошибка: ${error.message}`; });
+}
 $('#sync-now').addEventListener('click', async () => {
+  $('#sync-now').disabled = true;
   await api('/api/sync', {method: 'POST'});
-  const timer = setInterval(async () => { const s = await loadStatus(); if (!s.sync_running) { clearInterval(timer); route(); } }, 3000);
-  loadStatus();
+  openProgress(); watchSync(); loadStatus();
 });
+$('#sync-status').addEventListener('click', openProgress);
+$('#sd-close').addEventListener('click', () => $('#sync-dialog').close());
+$('#sd-ok').addEventListener('click', () => $('#sync-dialog').close());
 $('#feed-toggle').addEventListener('click', () => { $('#feed').hidden = !$('#feed').hidden; });
 $('#feed-seen').addEventListener('click', async () => { await api('/api/link-updates/seen', {method: 'POST'}); loadFeed(); });
 

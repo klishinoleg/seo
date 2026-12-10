@@ -148,3 +148,21 @@ def test_api_requires_token_and_ingests(settings):
     assert projects[0]["domain"] == "example.com" and projects[0]["links"]["domain_count"] == 1
     assert client.get("/").status_code == 200
     assert client.get(f"/api/projects/{projects[0]['id']}/links").json()["domains"][0]["domain"] == "a.com"
+
+
+def test_sync_progress_reports_each_project(conn, settings):
+    from seo_dashboard.sync import SyncProgress
+
+    progress = SyncProgress()
+    client = FakeClient(["sc-domain:example.com", "https://other.org/"], None)
+    ingest_links(conn, settings, {"site_url": "https://extension-only.net/", "total_links": 1,
+                                  "domains": [{"domain": "a.com", "links": 1}], "complete": True})
+    sync_all(conn, client, settings, progress=progress)
+    snap = progress.snapshot()
+    assert snap["running"] is False and snap["stage"] == "done"
+    by_domain = {p["domain"]: p for p in snap["projects"]}
+    assert by_domain["example.com"]["status"] == "done"
+    # 4 requests for the property + 3 per subdomain (www, blog)
+    assert by_domain["example.com"]["done"] == by_domain["example.com"]["total"] == 4 + 3 * 2
+    assert by_domain["other.org"]["status"] == "done"
+    assert by_domain["extension-only.net"]["status"] == "skipped"
