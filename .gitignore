@@ -1,0 +1,8 @@
+data/
+demo-data/
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+client_secret*.json
+google_token.json

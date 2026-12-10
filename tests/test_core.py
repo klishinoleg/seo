@@ -1,0 +1,148 @@
+from __future__ import annotations
+
+from datetime import date, timedelta
+from zoneinfo import ZoneInfo
+
+import pytest
+from fastapi.testclient import TestClient
+
+from seo_dashboard import queries
+from seo_dashboard.app import create_app
+from seo_dashboard.config import Settings
+from seo_dashboard.db import connect
+from seo_dashboard.ingest import IngestError, ingest_index, ingest_links
+from seo_dashboard.properties import parse_site_url, project_sources
+from seo_dashboard.sync import sync_all
+
+
+@pytest.fixture
+def settings(tmp_path):
+    return Settings(data_dir=tmp_path, host="127.0.0.1", port=0, timezone=ZoneInfo("Europe/Moscow"),
+                    backfill_days=10, backfill_detail_days=5, resync_days=3,
+                    telegram_token=None, telegram_chat_id=None)
+
+
+@pytest.fixture
+def conn(settings):
+    return connect(settings.db_path)
+
+
+def test_parse_and_group():
+    assert parse_site_url("sc-domain:example.co.uk").root == "example.co.uk"
+    p = parse_site_url("https://blog.example.com/")
+    assert (p.kind, p.host, p.segment, p.root) == ("prefix", "blog.example.com", "blog.example.com", "example.com")
+    assert parse_site_url("https://example.com/ru/").segment == "example.com/ru"
+
+
+class FakeClient:
+    def __init__(self, sites, end):
+        self._sites = sites
+        self.calls = []
+        self.end = end
+
+    def sites(self):
+        return [{"siteUrl": s, "permissionLevel": "siteOwner"} for s in self._sites]
+
+    def query(self, site_url, start, end, dimensions, page_contains=None):
+        self.calls.append((site_url, tuple(dimensions), page_contains))
+        days = []
+        d = date.fromisoformat(start)
+        while d <= date.fromisoformat(end):
+            days.append(d.isoformat())
+            d += timedelta(days=1)
+        hosts = ["www.example.com", "blog.example.com"]
+        if page_contains:
+            hosts = [h for h in hosts if f"://{h}/" == page_contains]
+        if site_url.startswith("https://"):
+            hosts = [site_url.split("/")[2]]
+        for day in days:
+            for i, host in enumerate(hosts):
+                clicks, impressions = 10 * (i + 1), 100 * (i + 1)
+                if dimensions == ["date"]:
+                    # Aggregate rows: a domain property reports both hosts in one row.
+                    continue
+                key = {"country": "rus", "query": f"q{i}", "page": f"https://{host}/p"}[dimensions[1]]
+                yield {"keys": [day, key], "clicks": clicks, "impressions": impressions, "position": 3.0 + i}
+            if dimensions == ["date"]:
+                c = sum(10 * (i + 1) for i, _ in enumerate(hosts)) if not page_contains else \
+                    10 * (["www.example.com", "blog.example.com"].index(hosts[0]) + 1)
+                yield {"keys": [day], "clicks": c, "impressions": c * 10, "position": 4.0}
+
+
+def test_sync_domain_property_with_subdomain_segments(conn, settings):
+    client = FakeClient(["sc-domain:example.com", "https://www.example.com/", "https://other.org/"], None)
+    result = sync_all(conn, client, settings)
+    assert result["errors"] == []
+    pid = conn.execute("SELECT id FROM projects WHERE domain='example.com'").fetchone()[0]
+    mode, sources = project_sources(conn, pid)
+    assert mode == "domain" and [s["site_url"] for s in sources] == ["sc-domain:example.com"]
+    # The URL-prefix property of the same domain is not queried: no double counting.
+    assert not any(c[0] == "https://www.example.com/" for c in client.calls)
+    assert {s for s in queries.segments(conn, pid)} == {"www.example.com", "blog.example.com"}
+    whole = queries.performance(conn, pid, days=5)
+    blog = queries.performance(conn, pid, days=5, segment="blog.example.com")
+    assert whole["totals"]["clicks"] == 30 * 5
+    assert blog["totals"]["clicks"] == 20 * 5
+    assert [r["key"] for r in blog["pages"]] == ["https://blog.example.com/p"]
+    other = conn.execute("SELECT id FROM projects WHERE domain='other.org'").fetchone()[0]
+    assert queries.performance(conn, other, days=5)["totals"]["clicks"] == 10 * 5
+
+
+def test_link_update_detection(conn, settings):
+    site = "sc-domain:example.com"
+    first = ingest_links(conn, settings, {"resource_id": site, "captured_at": "2026-12-01T10:00:00Z", "total_links": 100,
+                                          "domains": [{"domain": "a.com", "links": 5, "target_pages": 1},
+                                                      {"domain": "b.com", "links": 3, "target_pages": 1}]})
+    assert first.update is None and first.previous_day is None
+    same = ingest_links(conn, settings, {"resource_id": site, "captured_at": "2026-12-02T10:00:00Z", "total_links": 100,
+                                         "domains": [{"domain": "a.com", "links": 5, "target_pages": 1},
+                                                     {"domain": "b.com", "links": 3, "target_pages": 1}]})
+    assert same.update is None
+    changed = ingest_links(conn, settings, {"resource_id": site, "captured_at": "2026-12-03T10:00:00Z", "total_links": 120,
+                                            "domains": [{"domain": "A.com", "links": 7, "target_pages": 1},
+                                                        {"domain": "c.com", "links": 2, "target_pages": 1}]})
+    u = changed.update
+    assert (u["new_domains"], u["lost_domains"], u["changed_domains"], u["delta_total"], u["delta_links"]) == (1, 1, 1, 20, 1)
+    assert u["previous_day"] == "2026-12-02"
+    # Re-upload on the same day replaces the snapshot and the update.
+    again = ingest_links(conn, settings, {"resource_id": site, "captured_at": "2026-12-03T12:00:00Z", "total_links": 100,
+                                          "domains": [{"domain": "a.com", "links": 5, "target_pages": 1},
+                                                      {"domain": "b.com", "links": 3, "target_pages": 1}]})
+    assert again.update is None
+    assert conn.execute("SELECT COUNT(*) FROM link_updates").fetchone()[0] == 0
+    # An incomplete snapshot is stored but never compared.
+    partial = ingest_links(conn, settings, {"resource_id": site, "captured_at": "2026-12-04T10:00:00Z", "complete": False,
+                                            "domains": [{"domain": "a.com", "links": 5, "target_pages": 1}]})
+    assert partial.update is None
+    with pytest.raises(IngestError):
+        ingest_links(conn, settings, {"resource_id": site, "domains": [{"domain": "bad domain", "links": 1}]})
+
+
+def test_index_ingest(conn, settings):
+    r = ingest_index(conn, settings, {"resource_id": "https://voice-school.com/", "report_date": "07.12.2026",
+                                      "indexed": 1104, "reasons": [{"reason": "Не найдено (404)", "source": "Сайт", "pages": 29},
+                                                                   {"reason": "Обнаружена, не проиндексирована", "pages": 36}]})
+    assert r == {"site_url": "https://voice-school.com/", "day": "2026-12-07", "indexed": 1104, "not_indexed": 65, "reasons": 2}
+    pid = conn.execute("SELECT id FROM projects WHERE domain='voice-school.com'").fetchone()[0]
+    data = queries.indexing(conn, pid, days=10_000)
+    assert data["series"][0]["indexed"] == 1104 and data["latest"][0]["pages"] == 36
+
+
+def test_api_requires_token_and_ingests(settings):
+    app = create_app(settings, scheduler=False)
+    token = app.state.seo.token
+    client = TestClient(app)
+    body = {"resource_id": "sc-domain:example.com", "domains": [{"domain": "a.com", "links": 1, "target_pages": 1}]}
+    assert client.post("/api/ingest/links", json=body).status_code == 401
+    assert client.post("/api/ingest/links", json=body, headers={"Authorization": "Bearer nope"}).status_code == 401
+    ok = client.post("/api/ingest/links", json=body, headers={"Authorization": f"Bearer {token}"})
+    assert ok.status_code == 200 and ok.json()["domains"] == 1
+    bad = client.post("/api/ingest/index", json={"resource_id": "sc-domain:example.com", "indexed": -1},
+                      headers={"Authorization": f"Bearer {token}"})
+    assert bad.status_code == 422
+    props = client.get("/api/ingest/properties", headers={"Authorization": f"Bearer {token}"}).json()
+    assert props["properties"][0]["site_url"] == "sc-domain:example.com"
+    projects = client.get("/api/projects").json()
+    assert projects[0]["domain"] == "example.com" and projects[0]["links"]["domain_count"] == 1
+    assert client.get("/").status_code == 200
+    assert client.get(f"/api/projects/{projects[0]['id']}/links").json()["domains"][0]["domain"] == "a.com"

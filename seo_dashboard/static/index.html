@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SEO · Search Console</title>
+<link rel="stylesheet" href="/static/style.css">
+<script src="/static/vendor/chart.umd.min.js"></script>
+</head>
+<body>
+<header class="top">
+  <a href="#/" class="brand">SEO<span>·</span>Search Console</a>
+  <div class="top-right">
+    <button id="feed-toggle" class="ghost" title="Ссылочные апдейты">🔗 Апдейты <b id="feed-badge" hidden></b></button>
+    <span id="sync-status" class="muted"></span>
+    <button id="sync-now">Обновить из API</button>
+  </div>
+</header>
+<aside id="feed" class="feed" hidden>
+  <div class="feed-head"><h2>Ссылочные апдейты</h2><button id="feed-seen" class="ghost">Отметить прочитанными</button></div>
+  <div id="feed-days"></div>
+  <ol id="feed-list"></ol>
+</aside>
+<main id="view"></main>
+<template id="tpl-overview">
+  <section class="filters"><label>Период <select id="ov-days">
+    <option value="7">7 дней</option><option value="28" selected>28 дней</option><option value="90">3 месяца</option>
+    <option value="180">6 месяцев</option><option value="365">12 месяцев</option></select></label>
+    <input id="ov-search" type="search" placeholder="Поиск проекта"></section>
+  <div id="setup"></div>
+  <div id="cards" class="cards"></div>
+</template>
+<template id="tpl-project">
+  <section class="filters">
+    <a href="#/" class="back">← Все проекты</a>
+    <h1 id="p-title"></h1>
+    <label>Поддомен <select id="p-segment"><option value="">Все (весь проект)</option></select></label>
+    <label>Период <select id="p-days">
+      <option value="7">7 дней</option><option value="28" selected>28 дней</option><option value="90">3 месяца</option>
+      <option value="180">6 месяцев</option><option value="365">12 месяцев</option><option value="480">16 месяцев</option></select></label>
+  </section>
+  <section class="block"><h2>Эффективность <small id="p-period" class="muted"></small></h2>
+    <div id="p-kpis" class="kpis"></div>
+    <div class="grid2">
+      <figure class="chart"><figcaption>Клики по дням</figcaption><div class="canvas"><canvas id="c-clicks"></canvas></div></figure>
+      <figure class="chart"><figcaption>Показы по дням</figcaption><div class="canvas"><canvas id="c-impr"></canvas></div></figure>
+    </div>
+    <div class="tabs" role="tablist">
+      <button data-dim="queries" class="active">Запросы</button><button data-dim="pages">Страницы</button><button data-dim="countries">Страны</button>
+    </div>
+    <div id="p-top" class="table-wrap"></div>
+  </section>
+  <section class="block"><h2>Ссылки</h2>
+    <p id="l-note" class="note" hidden></p>
+    <div id="l-kpis" class="kpis"></div>
+    <div class="grid2">
+      <figure class="chart"><figcaption>Внешние ссылки, всего (▲ — ссылочный апдейт)</figcaption><div class="canvas"><canvas id="c-links"></canvas></div></figure>
+      <figure class="chart"><figcaption>Ссылающиеся домены</figcaption><div class="canvas"><canvas id="c-domains"></canvas></div></figure>
+    </div>
+    <h3>Апдейты</h3><div id="l-updates"></div>
+    <details><summary>Ссылающиеся домены (последний снимок)</summary><div id="l-domains" class="table-wrap"></div></details>
+  </section>
+  <section class="block"><h2>Индексирование</h2>
+    <p id="i-note" class="note" hidden></p>
+    <div id="i-kpis" class="kpis"></div>
+    <div class="grid2">
+      <figure class="chart"><figcaption>Страницы в индексе и вне индекса</figcaption><div class="canvas"><canvas id="c-index"></canvas></div></figure>
+      <figure class="chart"><figcaption>Причины, по которым страницы не проиндексированы</figcaption><div class="canvas"><canvas id="c-reasons"></canvas></div></figure>
+    </div>
+    <div id="i-reasons" class="table-wrap"></div>
+  </section>
+</template>
+<script src="/static/app.js"></script>
+</body>
+</html>
