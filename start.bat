@@ -44,7 +44,8 @@ if not exist "%VENV_PY%" (
 )
 
 :deps
-if exist "%~dp0.venv\deps-ok.txt" goto run
+rem Reinstall only when requirements.txt changed since the last successful install
+if exist "%~dp0.venv\requirements.installed.txt" fc /b "%~dp0requirements.txt" "%~dp0.venv\requirements.installed.txt" >nul 2>&1 && goto run
 rem Ignore every pip.ini (user, global, site) and index variables: they may point to unreachable mirrors
 set "PIP_CONFIG_FILE=nul"
 set "PIP_INDEX_URL="
@@ -56,7 +57,7 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-echo ok> "%~dp0.venv\deps-ok.txt"
+copy /y "%~dp0requirements.txt" "%~dp0.venv\requirements.installed.txt" >nul
 
 :run
 "%VENV_PY%" -m seo_dashboard serve

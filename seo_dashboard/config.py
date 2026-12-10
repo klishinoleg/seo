@@ -5,7 +5,8 @@ import os
 import secrets
 from dataclasses import dataclass
 from pathlib import Path
-from zoneinfo import ZoneInfo
+from datetime import timedelta, timezone, tzinfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 
 @dataclass(frozen=True)
@@ -13,7 +14,7 @@ class Settings:
     data_dir: Path
     host: str
     port: int
-    timezone: ZoneInfo
+    timezone: tzinfo
     backfill_days: int          # history for totals and countries on the first sync
     backfill_detail_days: int   # history for pages and queries on the first sync
     resync_days: int            # recent days re-fetched every run (GSC data settles in 2-3 days)
@@ -42,6 +43,16 @@ def _int(name: str, default: int) -> int:
     return int(value) if value else default
 
 
+def _zone(name: str) -> tzinfo:
+    try:
+        return ZoneInfo(name)
+    except ZoneInfoNotFoundError:
+        # Windows has no system tz database; without the tzdata package fall back for Moscow.
+        if name == "Europe/Moscow":
+            return timezone(timedelta(hours=3), "MSK")
+        raise
+
+
 def load_settings() -> Settings:
     data_dir = Path(os.environ.get("SEO_DATA_DIR", Path.cwd() / "data")).resolve()
     data_dir.mkdir(parents=True, exist_ok=True)
@@ -49,7 +60,7 @@ def load_settings() -> Settings:
         data_dir=data_dir,
         host=os.environ.get("SEO_HOST", "127.0.0.1"),
         port=_int("SEO_PORT", 8765),
-        timezone=ZoneInfo(os.environ.get("SEO_TIMEZONE", "Europe/Moscow")),
+        timezone=_zone(os.environ.get("SEO_TIMEZONE", "Europe/Moscow")),
         backfill_days=_int("SEO_BACKFILL_DAYS", 480),
         backfill_detail_days=_int("SEO_BACKFILL_DETAIL_DAYS", 90),
         resync_days=_int("SEO_RESYNC_DAYS", 5),

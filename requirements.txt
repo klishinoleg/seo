@@ -4,3 +4,4 @@ google-api-python-client>=2.140
 google-auth-oauthlib>=1.2
 tldextract>=5.1
 mcp>=1.2
+tzdata>=2024.1  # time zones on Windows
