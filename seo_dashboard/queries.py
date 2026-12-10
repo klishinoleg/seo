@@ -80,6 +80,7 @@ def performance(conn: sqlite3.Connection, project_id: int, days: int = 28, segme
     return {
         "period": {"start": start, "end": end, "prev_start": prev_start, "prev_end": prev_end, "days": days},
         "segment": segment or "",
+        "gsc": _perf_resource(conn, project_id, segment),
         "totals": _totals(conn, project_id, where, params, start, end),
         "previous": _totals(conn, project_id, where, params, prev_start, prev_end),
         "series": series,
@@ -87,6 +88,63 @@ def performance(conn: sqlite3.Connection, project_id: int, days: int = 28, segme
         "pages": top_of("page"),
         "queries": top_of("query"),
     }
+
+
+def _perf_resource(conn: sqlite3.Connection, project_id: int, segment: str | None) -> str | None:
+    """The Search Console property whose Performance report matches the selection."""
+    mode, sources = project_sources(conn, project_id)
+    if segment and mode == "prefix":
+        match = [r["site_url"] for r in sources if r["segment"] == segment]
+        if match:
+            return match[0]
+    return sources[0]["site_url"] if sources else None
+
+
+def breakdown(conn: sqlite3.Connection, project_id: int, dim: str, days: int = 28, segment: str | None = None,
+              key: str | None = None, top: int = 6) -> dict[str, Any]:
+    """Daily clicks/impressions per country, page or query.
+
+    With key: that one key, day by day. Without: the top keys of the period by clicks, each day by
+    day, plus the project total so the chart can show the rest as "other".
+    """
+    if dim not in ("country", "page", "query"):
+        raise ValueError(dim)
+    start, end, _, _ = _period(conn, project_id, days)
+    where, params = _segment_sql(conn, project_id, segment)
+    first = date.fromisoformat(start)
+    days_list = [(first + timedelta(days=i)).isoformat() for i in range((date.fromisoformat(end) - first).days + 1)]
+    if key is not None:
+        keys = [key]
+    else:
+        keys = [r[0] for r in conn.execute(
+            f"""SELECT key FROM perf_daily WHERE project_id=? AND dim=? AND {where} AND day BETWEEN ? AND ?
+                GROUP BY key ORDER BY SUM(clicks) DESC, SUM(impressions) DESC LIMIT ?""",
+            [project_id, dim, *params, start, end, top])]
+    series = []
+    for k in keys:
+        by_day = {r[0]: (r[1], r[2], r[3]) for r in conn.execute(
+            f"""SELECT day, SUM(clicks), SUM(impressions), SUM(pos_sum) FROM perf_daily
+                WHERE project_id=? AND dim=? AND {where} AND key=? AND day BETWEEN ? AND ? GROUP BY day""",
+            [project_id, dim, *params, k, start, end])}
+        series.append({
+            "key": k,
+            "clicks": [by_day.get(d, (0, 0, 0))[0] for d in days_list],
+            "impressions": [by_day.get(d, (0, 0, 0))[1] for d in days_list],
+            "position": [(by_day[d][2] / by_day[d][1]) if d in by_day and by_day[d][1] else None for d in days_list],
+        })
+    # Detail dims (page, query) are kept for fewer days than totals: days without any detail rows
+    # are null, not zero.
+    covered = {r[0] for r in conn.execute(
+        f"SELECT DISTINCT day FROM perf_daily WHERE project_id=? AND dim=? AND {where} AND day BETWEEN ? AND ?",
+        [project_id, dim, *params, start, end])}
+    totals = {r[0]: r[1] for r in conn.execute(
+        f"""SELECT day, SUM(clicks) FROM perf_daily WHERE project_id=? AND dim='total' AND {where}
+            AND day BETWEEN ? AND ? GROUP BY day""", [project_id, *params, start, end])}
+    for s in series:
+        s["clicks"] = [v if d in covered else None for v, d in zip(s["clicks"], days_list)]
+        s["impressions"] = [v if d in covered else None for v, d in zip(s["impressions"], days_list)]
+    return {"dim": dim, "days": days_list, "series": series,
+            "total": [totals.get(d) if d in covered else None for d in days_list]}
 
 
 def _report_properties(conn: sqlite3.Connection, project_id: int, segment: str | None) -> tuple[list[str], bool]:
@@ -107,10 +165,11 @@ def _report_properties(conn: sqlite3.Connection, project_id: int, segment: str |
     return [r[0] for r in conn.execute("SELECT site_url FROM properties WHERE project_id=?", (project_id,))], not segment
 
 
-def links(conn: sqlite3.Connection, project_id: int, segment: str | None = None, days: int = 180) -> dict[str, Any]:
+def links(conn: sqlite3.Connection, project_id: int, segment: str | None = None, days: int = 180,
+          with_domains: bool = True) -> dict[str, Any]:
     sites, exact = _report_properties(conn, project_id, segment)
     if not sites:
-        return {"sites": [], "exact": exact, "series": [], "updates": [], "domains": []}
+        return {"sites": [], "exact": exact, "gsc": None, "series": [], "updates": [], "domains": []}
     marks = ",".join("?" * len(sites))
     since = (date.today() - timedelta(days=days)).isoformat()
     series = _rows(conn.execute(
@@ -123,21 +182,69 @@ def links(conn: sqlite3.Connection, project_id: int, segment: str | None = None,
         update["events"] = _rows(conn.execute(
             "SELECT domain, kind, links_before, links_after FROM link_events WHERE update_id=? ORDER BY kind, domain LIMIT 200",
             (update["id"],)))
-    latest = _rows(conn.execute(
-        f"""SELECT d.domain, SUM(d.links) links, SUM(d.target_pages) target_pages,
-                   (SELECT MIN(s2.day) FROM link_domains d2 JOIN link_snapshots s2 ON s2.id=d2.snapshot_id
-                     WHERE d2.domain=d.domain AND s2.site_url IN ({marks})) first_seen
-            FROM link_domains d JOIN link_snapshots s ON s.id=d.snapshot_id
-            WHERE s.id IN (SELECT id FROM link_snapshots ls WHERE ls.site_url IN ({marks})
-                           AND ls.day = (SELECT MAX(day) FROM link_snapshots WHERE site_url = ls.site_url))
-            GROUP BY d.domain ORDER BY links DESC LIMIT 500""", [*sites, *sites]))
-    return {"sites": sites, "exact": exact, "series": series, "updates": updates, "domains": latest}
+    domains = _domain_table(conn, sites, since) if with_domains else None
+    return {"sites": sites, "exact": exact, "gsc": sites[0], "series": series, "updates": updates,
+            **(domains or {"domains": []})}
+
+
+def _snapshot_links(conn: sqlite3.Connection, ids: list[int]) -> dict[str, tuple[int, int]]:
+    if not ids:
+        return {}
+    marks = ",".join("?" * len(ids))
+    return {r[0]: (r[1], r[2]) for r in conn.execute(
+        f"SELECT domain, SUM(links), SUM(target_pages) FROM link_domains WHERE snapshot_id IN ({marks}) GROUP BY domain", ids)}
+
+
+def _domain_table(conn: sqlite3.Connection, sites: list[str], since: str) -> dict[str, Any]:
+    """Every referring domain of the latest snapshot, plus domains lost since the previous one.
+
+    Per domain: links now, change since the previous complete snapshot, change since the first
+    snapshot of the period, target pages, the day it was first seen and its age in days.
+    """
+    marks = ",".join("?" * len(sites))
+    latest_day = conn.execute(f"SELECT MAX(day) FROM link_snapshots WHERE site_url IN ({marks})", sites).fetchone()[0]
+    if not latest_day:
+        return {"domains": [], "latest_day": None, "previous_day": None, "base_day": None, "max_age": 0}
+
+    def ids_on(day: str | None) -> list[int]:
+        if not day:
+            return []
+        return [r[0] for r in conn.execute(
+            f"SELECT id FROM link_snapshots WHERE site_url IN ({marks}) AND day=?", [*sites, day])]
+
+    previous_day = conn.execute(
+        f"SELECT MAX(day) FROM link_snapshots WHERE site_url IN ({marks}) AND day < ? AND complete=1",
+        [*sites, latest_day]).fetchone()[0]
+    base_day = conn.execute(
+        f"SELECT MIN(day) FROM link_snapshots WHERE site_url IN ({marks}) AND day >= ? AND day < ? AND complete=1",
+        [*sites, since, latest_day]).fetchone()[0]
+    now, prev, base = _snapshot_links(conn, ids_on(latest_day)), _snapshot_links(conn, ids_on(previous_day)), \
+        _snapshot_links(conn, ids_on(base_day))
+    first_seen = {r[0]: r[1] for r in conn.execute(
+        f"""SELECT d.domain, MIN(s.day) FROM link_domains d JOIN link_snapshots s ON s.id=d.snapshot_id
+            WHERE s.site_url IN ({marks}) GROUP BY d.domain""", sites)}
+    latest = date.fromisoformat(latest_day)
+    rows = []
+    for domain in sorted(set(now) | set(prev)):
+        links_now, target = now.get(domain, (0, 0))
+        status = "lost" if domain not in now else ("new" if previous_day and domain not in prev else "")
+        seen = first_seen.get(domain)
+        rows.append({
+            "domain": domain, "links": links_now, "target_pages": target, "status": status,
+            "prev_links": prev[domain][0] if domain in prev else None,
+            "delta": (links_now - prev.get(domain, (0, 0))[0]) if previous_day else None,
+            "delta_period": (links_now - base.get(domain, (0, 0))[0]) if base_day else None,
+            "first_seen": seen, "age_days": (latest - date.fromisoformat(seen)).days if seen else None,
+        })
+    rows.sort(key=lambda r: -r["links"])
+    return {"domains": rows, "latest_day": latest_day, "previous_day": previous_day, "base_day": base_day,
+            "max_age": max((r["age_days"] or 0 for r in rows), default=0)}
 
 
 def indexing(conn: sqlite3.Connection, project_id: int, segment: str | None = None, days: int = 180) -> dict[str, Any]:
     sites, exact = _report_properties(conn, project_id, segment)
     if not sites:
-        return {"sites": [], "exact": exact, "series": [], "reasons": [], "latest": []}
+        return {"sites": [], "exact": exact, "gsc": None, "series": [], "reasons": [], "latest": []}
     marks = ",".join("?" * len(sites))
     since = (date.today() - timedelta(days=days)).isoformat()
     series = _rows(conn.execute(
@@ -150,7 +257,7 @@ def indexing(conn: sqlite3.Connection, project_id: int, segment: str | None = No
     latest = _rows(conn.execute(
         f"""SELECT reason, MAX(source) source, SUM(pages) pages FROM index_reasons
             WHERE site_url IN ({marks}) AND day = ? GROUP BY reason ORDER BY pages DESC""", [*sites, last_day])) if last_day else []
-    return {"sites": sites, "exact": exact, "series": series, "reasons": reasons, "latest": latest}
+    return {"sites": sites, "exact": exact, "gsc": sites[0], "series": series, "reasons": reasons, "latest": latest}
 
 
 def projects_overview(conn: sqlite3.Connection, days: int = 28) -> list[dict[str, Any]]:
@@ -158,7 +265,7 @@ def projects_overview(conn: sqlite3.Connection, days: int = 28) -> list[dict[str
     for project in conn.execute("SELECT id, domain FROM projects ORDER BY domain").fetchall():
         pid = project["id"]
         perf = performance(conn, pid, days=days, top=0)
-        link_data = links(conn, pid, days=days * 2)
+        link_data = links(conn, pid, days=days * 2, with_domains=False)
         index_data = indexing(conn, pid, days=days * 2)
         props = _rows(conn.execute(
             "SELECT site_url, kind, segment, permission_level, in_api, last_perf_sync FROM properties WHERE project_id=? ORDER BY kind, site_url",

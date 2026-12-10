@@ -7,7 +7,7 @@ const num = v => v === null || v === undefined ? '—' : fmt.format(Math.round(v
 const pct = v => v === null || v === undefined ? '—' : `${(v * 100).toFixed(1)}%`;
 const pos = v => v === null || v === undefined ? '—' : v.toFixed(1);
 const charts = new Map();
-const state = {days: 28, segment: '', dim: 'queries'};
+const state = {days: 28, segment: '', dim: 'countries', metric: 'clicks', pick: null, lsort: {key: 'links', dir: -1}, lfilter: '', llost: true};
 
 async function api(path, options) {
   const response = await fetch(path, options);
@@ -43,6 +43,21 @@ function table(columns, rows) {
   return el('table', {}, el('thead', {}, head), el('tbody', {}, ...body));
 }
 function shortDay(day) { const [y, m, d] = day.split('-'); return `${d}.${m}`; }
+const ICONS = {
+  perf: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="m7 15 4-4 3 3 6-6"/></svg>',
+  links: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>',
+  index: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/><path d="m9 15 2 2 4-4"/></svg>',
+};
+const TABS = {perf: 'Эффективность', links: 'Ссылки', index: 'Индексирование'};
+function icon(name) { const span = el('span', {class: 'ico', 'aria-hidden': 'true'}); span.innerHTML = ICONS[name]; return span; }
+const GSC_PAGES = {perf: 'performance/search-analytics', links: 'links', index: 'index'};
+function gscUrl(tab, resource, extra = '') {
+  return resource ? `https://search.google.com/search-console/${GSC_PAGES[tab] || tab}?resource_id=${encodeURIComponent(resource)}${extra}` : null;
+}
+function setGsc(link, url, text = 'Открыть в Search Console ↗') {
+  link.hidden = !url;
+  if (url) { link.href = url; link.textContent = text; }
+}
 
 function lineChart(id, labels, datasets, options = {}) {
   charts.get(id)?.destroy();
@@ -93,15 +108,17 @@ async function renderOverview() {
     list.sort((a, b) => b.totals.clicks - a.totals.clicks);
     for (const p of list) {
       const spark = el('canvas', {class: 'spark'});
-      const card = el('a', {class: 'card', href: `#/p/${p.id}`},
-        el('h3', {}, p.domain, p.last_update ? el('span', {class: 'pill hot', text: `🔗 апдейт ${shortDay(p.last_update)}`}) : null),
+      const card = el('div', {class: 'card', onclick: e => { if (!e.target.closest('a')) location.hash = `#/p/${p.id}/perf`; }},
+        el('h3', {}, el('a', {href: `#/p/${p.id}/perf`, text: p.domain}), p.last_update ? el('span', {class: 'pill hot', text: `🔗 апдейт ${shortDay(p.last_update)}`}) : null),
         el('div', {class: 'props', text: `${p.properties.length} ресурс(ов)${p.segments.length ? ` · поддомены: ${p.segments.slice(0, 4).join(', ')}${p.segments.length > 4 ? '…' : ''}` : ''}`}),
         el('div', {class: 'row'},
           el('div', {class: 'metric'}, el('b', {}, num(p.totals.clicks), delta(p.totals.clicks, p.previous.clicks)), el('span', {text: 'клики'})),
           el('div', {class: 'metric'}, el('b', {}, num(p.totals.impressions), delta(p.totals.impressions, p.previous.impressions)), el('span', {text: 'показы'})),
           el('div', {class: 'metric'}, el('b', {text: num(p.links?.domain_count)}), el('span', {text: 'домены-доноры'})),
           el('div', {class: 'metric'}, el('b', {text: num(p.index?.indexed)}), el('span', {text: 'в индексе'}))),
-        el('div', {class: 'canvas', style: 'height:42px'}, spark));
+        el('div', {class: 'canvas', style: 'height:42px'}, spark),
+        el('nav', {class: 'card-links', 'aria-label': `Разделы ${p.domain}`},
+          ...Object.entries(TABS).map(([tab, label]) => el('a', {href: `#/p/${p.id}/${tab}`, title: label}, icon(tab), label))));
       cards.append(card);
       new Chart(spark, {type: 'line', data: {labels: p.spark.map((_, i) => i), datasets: [{data: p.spark, borderColor: series(1), borderWidth: 1.5, pointRadius: 0, tension: 0.3}]},
         options: {responsive: true, maintainAspectRatio: false, animation: false, events: [], plugins: {legend: {display: false}, tooltip: {enabled: false}},
@@ -113,25 +130,44 @@ async function renderOverview() {
 }
 
 // ---------- project ----------
-async function renderProject(id) {
+async function renderProject(id, tab) {
   const view = $('#view');
   view.replaceChildren($('#tpl-project').content.cloneNode(true));
   const projects = await api(`/api/projects?days=${state.days}`);
   const project = projects.find(p => p.id === id);
   if (!project) { view.replaceChildren(el('div', {class: 'empty', text: 'Проект не найден'})); return; }
   $('#p-title').textContent = project.domain;
+  document.title = `${project.domain} · ${TABS[tab]} · SEO`;
+  for (const a of document.querySelectorAll('.ptabs a')) {
+    a.href = `#/p/${id}/${a.dataset.tab}`;
+    a.replaceChildren(icon(a.dataset.tab), TABS[a.dataset.tab]);
+    a.classList.toggle('active', a.dataset.tab === tab);
+    if (a.dataset.tab === tab) a.setAttribute('aria-current', 'page');
+  }
+  for (const pane of document.querySelectorAll('[data-pane]')) pane.hidden = pane.dataset.pane !== tab;
   for (const s of project.segments) $('#p-segment').append(el('option', {value: s, text: s}));
   if (!project.segments.includes(state.segment)) state.segment = '';
   $('#p-segment').value = state.segment;
   $('#p-days').value = String(state.days);
-  $('#p-segment').addEventListener('change', e => { state.segment = e.target.value; loadProject(id); });
-  $('#p-days').addEventListener('change', e => { state.days = Number(e.target.value); loadProject(id); });
+  const reload = () => loadProject(id, tab).catch(showError);
+  $('#p-segment').addEventListener('change', e => { state.segment = e.target.value; state.pick = null; reload(); });
+  $('#p-days').addEventListener('change', e => { state.days = Number(e.target.value); reload(); });
   for (const button of document.querySelectorAll('.tabs button')) button.addEventListener('click', () => {
-    state.dim = button.dataset.dim;
+    state.dim = button.dataset.dim; state.pick = null;
     document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('active', b === button));
-    drawTop();
+    drawTop(); loadBreakdown().catch(showError);
   });
-  await loadProject(id);
+  document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('active', b.dataset.dim === state.dim));
+  $('#bd-metric').value = state.metric;
+  $('#bd-metric').addEventListener('change', e => { state.metric = e.target.value; loadBreakdown().catch(showError); });
+  $('#bd-reset').addEventListener('click', () => { state.pick = null; drawTop(); loadBreakdown().catch(showError); });
+  breakdownCtx = {id};
+  if (tab === 'links') {
+    $('#l-filter').addEventListener('input', e => { state.lfilter = e.target.value.trim().toLowerCase(); drawDomains(); });
+    $('#l-lost').addEventListener('change', e => { state.llost = e.target.checked; drawDomains(); });
+    $('#l-filter').value = state.lfilter; $('#l-lost').checked = state.llost;
+  }
+  await loadProject(id, tab);
 }
 
 let lastPerf = null;
@@ -139,22 +175,76 @@ function drawTop() {
   if (!lastPerf) return;
   const keyLabel = {queries: 'Запрос', pages: 'Страница', countries: 'Страна'}[state.dim];
   $('#p-top').replaceChildren(table([
-    {label: keyLabel, wide: true, render: r => state.dim === 'pages' ? el('a', {href: r.key, target: '_blank', rel: 'noreferrer', text: r.key}) : (state.dim === 'countries' ? r.key.toUpperCase() : r.key)},
+    {label: keyLabel, wide: true, render: r => state.dim === 'pages' ? el('a', {href: r.key, target: '_blank', rel: 'noreferrer', text: r.key, onclick: e => e.stopPropagation()}) : (state.dim === 'countries' ? countryName(r.key) : r.key)},
     {label: 'Клики', num: true, render: r => el('span', {}, num(r.clicks), delta(r.clicks, r.clicks_prev))},
     {label: 'Показы', num: true, render: r => num(r.impressions)},
     {label: 'CTR', num: true, render: r => pct(r.impressions ? r.clicks / r.impressions : 0)},
     {label: 'Позиция', num: true, render: r => pos(r.position)},
   ], lastPerf[state.dim]));
+  const rows = [...document.querySelectorAll('#p-top tbody tr')];
+  rows.forEach((tr, i) => {
+    const key = lastPerf[state.dim][i].key;
+    tr.classList.toggle('picked', key === state.pick);
+    tr.addEventListener('click', () => { state.pick = state.pick === key ? null : key; drawTop(); loadBreakdown(); });
+  });
 }
 
-async function loadProject(id) {
+// ISO 3166-1 alpha-3 (as Search Console reports countries) to a Russian name.
+const A3 = {rus: 'RU', ukr: 'UA', blr: 'BY', kaz: 'KZ', usa: 'US', deu: 'DE', gbr: 'GB', fra: 'FR', ita: 'IT', esp: 'ES', pol: 'PL', tur: 'TR',
+  isr: 'IL', uzb: 'UZ', kgz: 'KG', arm: 'AM', aze: 'AZ', geo: 'GE', mda: 'MD', lva: 'LV', ltu: 'LT', est: 'EE', fin: 'FI', swe: 'SE', nor: 'NO',
+  nld: 'NL', bel: 'BE', che: 'CH', aut: 'AT', cze: 'CZ', svk: 'SK', hun: 'HU', rou: 'RO', bgr: 'BG', srb: 'RS', hrv: 'HR', grc: 'GR', prt: 'PT',
+  irl: 'IE', dnk: 'DK', can: 'CA', mex: 'MX', bra: 'BR', arg: 'AR', chn: 'CN', jpn: 'JP', kor: 'KR', ind: 'IN', idn: 'ID', tha: 'TH', vnm: 'VN',
+  are: 'AE', sau: 'SA', egy: 'EG', aus: 'AU', nzl: 'NZ', zaf: 'ZA', tjk: 'TJ', tkm: 'TM', mng: 'MN', cyp: 'CY', mne: 'ME', svn: 'SI', phl: 'PH', mys: 'MY', sgp: 'SG'};
+const regionNames = typeof Intl.DisplayNames === 'function' ? new Intl.DisplayNames(['ru'], {type: 'region'}) : null;
+function countryName(code) {
+  const a2 = A3[String(code).toLowerCase()];
+  try { return a2 && regionNames ? `${regionNames.of(a2)} (${code.toUpperCase()})` : String(code).toUpperCase(); } catch { return String(code).toUpperCase(); }
+}
+function keyLabel(key) {
+  if (state.dim === 'countries') return countryName(key);
+  if (state.dim === 'pages') { try { const u = new URL(key); return (u.pathname + u.search) || '/'; } catch { return key; } }
+  return key;
+}
+
+let breakdownCtx = null;
+async function loadBreakdown() {
+  if (!breakdownCtx) return;
+  const {id} = breakdownCtx;
+  const dim = {countries: 'country', pages: 'page', queries: 'query'}[state.dim];
+  const params = new URLSearchParams({dim, days: state.days, segment: state.segment});
+  if (state.pick) params.set('key', state.pick);
+  const data = await api(`/api/projects/${id}/breakdown?${params}`);
+  const metric = state.metric;
+  const what = {countries: 'стран', pages: 'страниц', queries: 'запросов'}[state.dim];
+  $('#bd-title').textContent = state.pick ? `${metric === 'clicks' ? 'Клики' : 'Показы'} по дням: ${keyLabel(state.pick)}` :
+    `${metric === 'clicks' ? 'Клики' : 'Показы'} по дням: топ-${data.series.length} ${what}`;
+  $('#bd-reset').hidden = !state.pick;
+  const covered = data.total.filter(v => v !== null).length;
+  $('#bd-note').hidden = covered === data.days.length;
+  $('#bd-note').textContent = `Данные по ${what} хранятся за последние дни истории: ${covered} из ${data.days.length} дней периода.`;
+  const sets = data.series.map((s, i) => ({label: keyLabel(s.key).slice(0, 60), data: s[metric], borderColor: series(i + 1)}));
+  if (!state.pick && metric === 'clicks') {
+    const other = data.total.map((t, i) => t === null ? null : Math.max(0, t - data.series.reduce((sum, s) => sum + (s.clicks[i] || 0), 0)));
+    if (other.some(v => v)) sets.push({label: 'Остальные', data: other, borderColor: css('--text-secondary'), borderDash: [4, 3]});
+  }
+  lineChart('c-breakdown', data.days, sets);
+}
+
+const note = (node, data, what) => {
+  node.hidden = data.exact;
+  node.textContent = data.exact ? '' : `Отдельного отчёта «${what}» для поддомена ${state.segment} нет: показаны данные всего проекта (${data.sites.join(', ')}).`;
+};
+
+async function loadProject(id, tab) {
   const q = `segment=${encodeURIComponent(state.segment)}`;
-  const linkDays = Math.max(state.days, 90);
-  const [perf, links, index] = await Promise.all([
-    api(`/api/projects/${id}/performance?days=${state.days}&${q}`),
-    api(`/api/projects/${id}/links?days=${linkDays}&${q}`),
-    api(`/api/projects/${id}/index?days=${linkDays}&${q}`),
-  ]);
+  const longDays = Math.max(state.days, 90);
+  if (tab === 'perf') { loadPerf(await api(`/api/projects/${id}/performance?days=${state.days}&${q}`)); return loadBreakdown(); }
+  if (tab === 'links') return loadLinks(await api(`/api/projects/${id}/links?days=${longDays}&${q}`));
+  return loadIndex(await api(`/api/projects/${id}/index?days=${longDays}&${q}`));
+}
+
+function loadPerf(perf) {
+  setGsc($('[data-pane=perf] .gsc'), gscUrl('perf', perf.gsc));
   lastPerf = perf;
   const t = perf.totals, p = perf.previous;
   $('#p-period').textContent = `${perf.period.start} — ${perf.period.end}, сравнение с ${perf.period.prev_start} — ${perf.period.prev_end}`;
@@ -168,11 +258,13 @@ async function loadProject(id) {
   lineChart('c-impr', days, [{label: 'Показы', data: perf.series.map(r => r.impressions), borderColor: series(7)}]);
   drawTop();
 
-  // Links
-  const note = (node, data, what) => {
-    node.hidden = data.exact;
-    node.textContent = data.exact ? '' : `Отдельного отчёта «${what}» для поддомена ${state.segment} нет: показаны данные всего проекта (${data.sites.join(', ')}).`;
-  };
+}
+
+let lastLinks = null;
+function loadLinks(links) {
+  lastLinks = links;
+  setGsc($('[data-pane=links] .gsc'), gscUrl('links', links.gsc));
+  setGsc($('.gsc-drill'), gscUrl('links/drilldown', links.gsc, '&type=DOMAIN'), 'Таблица в Search Console ↗');
   note($('#l-note'), links, 'Ссылки');
   const lastL = links.series.at(-1), prevL = links.series.at(-2);
   $('#l-kpis').replaceChildren(
@@ -200,14 +292,66 @@ async function loadProject(id) {
       {label: 'Стало', num: true, render: r => num(r.links_after)},
     ], u.events || [])));
   }
-  $('#l-domains').replaceChildren(table([
-    {label: 'Домен', key: 'domain', wide: true},
-    {label: 'Страниц со ссылками', num: true, render: r => num(r.links)},
-    {label: 'Целевых страниц', num: true, render: r => num(r.target_pages)},
-    {label: 'Впервые замечен', key: 'first_seen'},
-  ], links.domains));
+  drawDomains();
+}
 
-  // Indexing
+const DOMAIN_COLUMNS = [
+  {key: 'domain', label: 'Домен'},
+  {key: 'links', label: 'Ссылок', num: true},
+  {key: 'delta', label: 'Изменение', num: true, title: d => d.previous_day ? `К снимку ${d.previous_day}` : 'Нужен второй снимок'},
+  {key: 'delta_period', label: 'За период', num: true, title: d => d.base_day ? `С ${d.base_day}` : 'В выбранном периоде один снимок'},
+  {key: 'target_pages', label: 'Целевых страниц', num: true},
+  {key: 'first_seen', label: 'Впервые замечен'},
+  {key: 'age_days', label: 'Возраст, дн.', num: true},
+];
+function change(v) {
+  if (v === null || v === undefined) return el('span', {class: 'chg zero', text: '—'});
+  return el('span', {class: `chg ${v > 0 ? 'up' : v < 0 ? 'down' : 'zero'}`, text: v > 0 ? `+${fmt.format(v)}` : v < 0 ? `−${fmt.format(-v)}` : '0'});
+}
+function drawDomains() {
+  const data = lastLinks;
+  if (!data) return;
+  const {key, dir} = state.lsort;
+  let rows = data.domains.filter(r => (state.llost || r.status !== 'lost') && (!state.lfilter || r.domain.includes(state.lfilter)));
+  rows = rows.slice().sort((a, b) => {
+    const x = a[key], y = b[key];
+    if (x === y) return b.links - a.links || a.domain.localeCompare(b.domain);
+    if (x === null || x === undefined) return 1;
+    if (y === null || y === undefined) return -1;
+    return (typeof x === 'string' ? x.localeCompare(y) : x - y) * dir;
+  });
+  const active = data.domains.filter(r => r.status !== 'lost').length;
+  const fresh = data.domains.filter(r => r.status === 'new').length, lost = data.domains.length - active;
+  $('#l-count').textContent = data.latest_day ? `${active} на ${data.latest_day}${fresh ? ` · новых ${fresh}` : ''}${lost ? ` · пропало ${lost}` : ''}` : '';
+  if (!rows.length) { $('#l-domains').replaceChildren(el('div', {class: 'empty', text: data.domains.length ? 'Ничего не найдено' : 'Снимков ссылок нет. Нажмите «Собрать данные» в Search Console (расширение).'})); return; }
+  const head = el('tr', {}, ...DOMAIN_COLUMNS.map(c => {
+    const sorted = c.key === key;
+    return el('th', {class: `sortable ${c.num ? 'num' : ''} ${sorted ? 'sorted' : ''}`, title: c.title ? c.title(data) : 'Сортировать',
+      'aria-sort': sorted ? (dir > 0 ? 'ascending' : 'descending') : 'none',
+      onclick: () => { state.lsort = {key: c.key, dir: sorted ? -dir : (c.num ? -1 : 1)}; drawDomains(); }},
+      c.label, sorted ? el('span', {class: 'arrow', text: dir > 0 ? '▲' : '▼'}) : null);
+  }));
+  const max = data.max_age || 0;
+  const body = rows.map(r => {
+    const share = r.age_days === null ? 0 : (max ? r.age_days / max : 1);
+    return el('tr', {class: r.status},
+      el('td', {class: 'dom'},
+        el('a', {href: `https://${r.domain}/`, target: '_blank', rel: 'noreferrer', text: r.domain}),
+        r.status ? el('span', {class: `chip ${r.status}`, text: r.status === 'new' ? 'новый' : 'пропал'}) : null,
+        el('div', {class: 'age', title: r.age_days === null ? '' : `Возраст ${r.age_days} дн. · ${Math.round(share * 100)}% от самого старого`},
+          el('i', {style: `width:${(share * 100).toFixed(1)}%`}))),
+      el('td', {class: 'num', text: num(r.links)}),
+      el('td', {class: 'num'}, change(r.delta)),
+      el('td', {class: 'num'}, change(r.delta_period)),
+      el('td', {class: 'num', text: num(r.target_pages)}),
+      el('td', {text: r.first_seen || '—'}),
+      el('td', {class: 'num', text: r.age_days ?? '—'}));
+  });
+  $('#l-domains').replaceChildren(el('table', {}, el('thead', {}, head), el('tbody', {}, ...body)));
+}
+
+function loadIndex(index) {
+  setGsc($('[data-pane=index] .gsc'), gscUrl('index', index.gsc));
   note($('#i-note'), index, 'Индексирование');
   const lastI = index.series.at(-1), prevI = index.series.at(-2);
   $('#i-kpis').replaceChildren(
@@ -331,12 +475,14 @@ $('#sd-ok').addEventListener('click', () => $('#sync-dialog').close());
 $('#feed-toggle').addEventListener('click', () => { $('#feed').hidden = !$('#feed').hidden; });
 $('#feed-seen').addEventListener('click', async () => { await api('/api/link-updates/seen', {method: 'POST'}); loadFeed(); });
 
+function showError(error) {
+  $('#view').replaceChildren(el('div', {class: 'empty', text: `Ошибка: ${error.message}`}));
+}
 function route() {
   charts.forEach(c => c.destroy()); charts.clear();
-  const match = location.hash.match(/^#\/p\/(\d+)/);
-  (match ? renderProject(Number(match[1])) : renderOverview()).catch(error => {
-    $('#view').replaceChildren(el('div', {class: 'empty', text: `Ошибка: ${error.message}`}));
-  });
+  const match = location.hash.match(/^#\/p\/(\d+)(?:\/(perf|links|index))?/);
+  if (!match) document.title = 'SEO · Search Console';
+  (match ? renderProject(Number(match[1]), match[2] || 'perf') : renderOverview()).catch(showError);
 }
 window.addEventListener('hashchange', route);
 route(); loadFeed(); loadStatus();

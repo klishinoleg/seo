@@ -166,3 +166,44 @@ def test_sync_progress_reports_each_project(conn, settings):
     assert by_domain["example.com"]["done"] == by_domain["example.com"]["total"] == 4 + 3 * 2
     assert by_domain["other.org"]["status"] == "done"
     assert by_domain["extension-only.net"]["status"] == "skipped"
+
+
+def test_link_domain_table(conn, settings):
+    site = "sc-domain:example.com"
+    for day, rows in [("2026-12-01", {"a.com": 5, "b.com": 3}),
+                      ("2026-12-02", {"a.com": 5, "b.com": 3}),
+                      ("2026-12-05", {"a.com": 7, "c.com": 2})]:
+        ingest_links(conn, settings, {"resource_id": site, "captured_at": f"{day}T10:00:00Z", "total_links": sum(rows.values()),
+                                      "domains": [{"domain": d, "links": n, "target_pages": 1} for d, n in rows.items()]})
+    pid = conn.execute("SELECT id FROM projects WHERE domain='example.com'").fetchone()[0]
+    data = queries.links(conn, pid, days=3650)
+    assert data["gsc"] == site and data["previous_day"] == "2026-12-02" and data["base_day"] == "2026-12-01"
+    by = {r["domain"]: r for r in data["domains"]}
+    assert (by["a.com"]["links"], by["a.com"]["delta"], by["a.com"]["age_days"], by["a.com"]["status"]) == (7, 2, 4, "")
+    assert (by["c.com"]["status"], by["c.com"]["delta"], by["c.com"]["first_seen"], by["c.com"]["age_days"]) == ("new", 2, "2026-12-05", 0)
+    assert (by["b.com"]["status"], by["b.com"]["links"], by["b.com"]["delta"]) == ("lost", 0, -3)
+    assert data["max_age"] == 4
+
+
+def test_breakdown_by_country_per_day(conn, settings):
+    client = FakeClient(["sc-domain:example.com"], None)
+    sync_all(conn, client, settings)
+    pid = conn.execute("SELECT id FROM projects WHERE domain='example.com'").fetchone()[0]
+    data = queries.breakdown(conn, pid, "country", days=5)
+    assert len(data["days"]) == 5 and [s["key"] for s in data["series"]] == ["rus"]
+    assert data["series"][0]["clicks"] == [30] * 5 and data["total"] == [30] * 5
+    one = queries.breakdown(conn, pid, "page", days=5, key="https://blog.example.com/p")
+    assert one["series"][0]["clicks"] == [20] * 5
+
+
+def test_scheduled_run_once_a_day_after_sync_hour(settings):
+    from datetime import datetime
+    from seo_dashboard.app import scheduled_run_due
+
+    tz = settings.timezone
+    at = lambda h, d=10: datetime(2026, 12, d, h, 30, tzinfo=tz)
+    assert not scheduled_run_due(settings, at(13), None)                 # before 14:00
+    assert scheduled_run_due(settings, at(14), None)                     # first run ever
+    assert scheduled_run_due(settings, at(15), at(9).isoformat())        # a manual run in the morning doesn't count
+    assert not scheduled_run_due(settings, at(15), at(14).isoformat())   # already ran today
+    assert scheduled_run_due(settings, at(14, 11), at(14).isoformat())   # next day

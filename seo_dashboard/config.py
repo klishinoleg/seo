@@ -20,6 +20,9 @@ class Settings:
     resync_days: int            # recent days re-fetched every run (GSC data settles in 2-3 days)
     telegram_token: str | None
     telegram_chat_id: str | None
+    # Local hour of the daily automatic sync. GSC days are Pacific-time days: yesterday's PT day
+    # ends at 11:00 Moscow and its fresh numbers land a few hours later, so 14:00 MSK catches it.
+    sync_hour: int = 14
 
     @property
     def db_path(self) -> Path:
@@ -66,6 +69,7 @@ def load_settings() -> Settings:
         resync_days=_int("SEO_RESYNC_DAYS", 5),
         telegram_token=os.environ.get("SEO_TELEGRAM_TOKEN") or None,
         telegram_chat_id=os.environ.get("SEO_TELEGRAM_CHAT_ID") or None,
+        sync_hour=min(23, max(0, _int("SEO_SYNC_HOUR", 14))),
     )
 
 

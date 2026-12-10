@@ -61,19 +61,30 @@ def run_performance_sync(state: State) -> dict[str, Any]:
         state.sync_running = False
 
 
+def scheduled_run_due(settings: Settings, now: datetime, last_finished_start: str | None) -> bool:
+    """True once a day: from settings.sync_hour (local time) until a run started after that hour finishes."""
+    target = now.replace(hour=settings.sync_hour, minute=0, second=0, microsecond=0)
+    if now < target:
+        return False
+    if not last_finished_start:
+        return True
+    return datetime.fromisoformat(last_finished_start).astimezone(settings.timezone) < target
+
+
 def _scheduler(state: State, stop: threading.Event) -> None:
-    """Runs the performance sync once per local day while the server is up (after 06:00)."""
+    """Runs the performance sync once per local day at settings.sync_hour while the server is up."""
     while not stop.wait(60):
         now = datetime.now(state.settings.timezone)
-        if now.hour < 6 or not state.settings.oauth_token_path.exists():
+        if state.sync_running or not state.settings.oauth_token_path.exists():
             continue
         c = connect(state.settings.db_path, init=False)
         try:
-            last = c.execute("SELECT MAX(started_at) FROM sync_log WHERE kind='performance' AND ok=1").fetchone()[0]
+            last = c.execute("SELECT MAX(started_at) FROM sync_log WHERE kind='performance' AND finished_at IS NOT NULL").fetchone()[0]
         finally:
             c.close()
-        if last and datetime.fromisoformat(last).astimezone(state.settings.timezone).date() == now.date():
+        if not scheduled_run_due(state.settings, now, last):
             continue
+        log.info("scheduled performance sync")
         run_performance_sync(state)
         time.sleep(1800)  # whatever happened, don't hammer the API
 
@@ -121,6 +132,7 @@ def create_app(settings: Settings | None = None, scheduler: bool = True) -> Fast
             "last_sync": dict(last) if last else None,
             "data_dir": str(state.settings.data_dir),
             "telegram": bool(state.settings.telegram_token and state.settings.telegram_chat_id),
+            "sync_hour": state.settings.sync_hour,
         }
 
     @app.post("/api/sync")
@@ -138,6 +150,12 @@ def create_app(settings: Settings | None = None, scheduler: bool = True) -> Fast
     @app.get("/api/projects")
     def projects(days: int = Query(28, ge=1, le=500), c=Depends(conn)):
         return queries.projects_overview(c, days)
+
+    @app.get("/api/projects/{project_id}/breakdown")
+    def breakdown(project_id: int, dim: str = Query(..., pattern="^(country|page|query)$"),
+                  days: int = Query(28, ge=1, le=500), segment: str = "", key: str = "",
+                  top: int = Query(6, ge=1, le=12), c=Depends(conn)):
+        return queries.breakdown(c, project_id, dim, days, segment or None, key or None, top)
 
     @app.get("/api/projects/{project_id}/performance")
     def performance(project_id: int, days: int = Query(28, ge=1, le=500), segment: str = "", c=Depends(conn)):
