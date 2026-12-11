@@ -278,6 +278,7 @@ def projects_overview(conn: sqlite3.Connection, days: int = 28) -> list[dict[str
             "id": pid, "domain": project["domain"], "properties": props, "segments": segments(conn, pid),
             "period": perf["period"], "totals": perf["totals"], "previous": perf["previous"],
             "spark": [r["clicks"] for r in perf["series"]],
+            "daily": [{"day": r["day"], "clicks": r["clicks"], "impressions": r["impressions"]} for r in perf["series"]],
             "links": last_links, "last_update": link_data["updates"][0]["day"] if link_data["updates"] else None,
             "index": last_index,
         })

@@ -157,3 +157,7 @@ tr.lost td.dom a { text-decoration: line-through; color: var(--text-secondary); 
 #p-top tbody tr:hover td { background: var(--bg); }
 #p-top tbody tr.picked td { background: var(--bg); }
 #p-top tbody tr.picked td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+.minis { display: flex; flex-direction: column; gap: 2px; }
+.mini { display: grid; grid-template-columns: 52px 1fr; align-items: center; }
+.mini > span { font-size: 11px; color: var(--text-secondary); }
+.mini .canvas { height: 46px; }

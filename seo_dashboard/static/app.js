@@ -7,7 +7,7 @@ const num = v => v === null || v === undefined ? '—' : fmt.format(Math.round(v
 const pct = v => v === null || v === undefined ? '—' : `${(v * 100).toFixed(1)}%`;
 const pos = v => v === null || v === undefined ? '—' : v.toFixed(1);
 const charts = new Map();
-const state = {days: 28, segment: '', dim: 'countries', metric: 'clicks', pick: null, lsort: {key: 'links', dir: -1}, lfilter: '', llost: true};
+const state = {days: 7, segment: '', dim: 'countries', metric: 'clicks', pick: null, lsort: {key: 'links', dir: -1}, lfilter: '', llost: true};
 
 async function api(path, options) {
   const response = await fetch(path, options);
@@ -107,7 +107,7 @@ async function renderOverview() {
     if (!list.length) cards.append(el('div', {class: 'empty', text: projects.length ? 'Ничего не найдено' : 'Проектов пока нет. Подключите Google или загрузите данные из расширения.'}));
     list.sort((a, b) => b.totals.clicks - a.totals.clicks);
     for (const p of list) {
-      const spark = el('canvas', {class: 'spark'});
+      const minis = [['clicks', 'Клики', 1], ['impressions', 'Показы', 2]].map(([key, label, color]) => ({key, label, color, canvas: el('canvas')}));
       const card = el('div', {class: 'card', onclick: e => { if (!e.target.closest('a')) location.hash = `#/p/${p.id}/perf`; }},
         el('h3', {}, el('a', {href: `#/p/${p.id}/perf`, text: p.domain}), p.last_update ? el('span', {class: 'pill hot', text: `🔗 апдейт ${shortDay(p.last_update)}`}) : null),
         el('div', {class: 'props', text: `${p.properties.length} ресурс(ов)${p.segments.length ? ` · поддомены: ${p.segments.slice(0, 4).join(', ')}${p.segments.length > 4 ? '…' : ''}` : ''}`}),
@@ -116,17 +116,59 @@ async function renderOverview() {
           el('div', {class: 'metric'}, el('b', {}, num(p.totals.impressions), delta(p.totals.impressions, p.previous.impressions)), el('span', {text: 'показы'})),
           el('div', {class: 'metric'}, el('b', {text: num(p.links?.domain_count)}), el('span', {text: 'домены-доноры'})),
           el('div', {class: 'metric'}, el('b', {text: num(p.index?.indexed)}), el('span', {text: 'в индексе'}))),
-        el('div', {class: 'canvas', style: 'height:42px'}, spark),
+        el('div', {class: 'minis'}, ...minis.map(m => el('div', {class: 'mini'}, el('span', {text: m.label}), el('div', {class: 'canvas'}, m.canvas)))),
         el('nav', {class: 'card-links', 'aria-label': `Разделы ${p.domain}`},
           ...Object.entries(TABS).map(([tab, label]) => el('a', {href: `#/p/${p.id}/${tab}`, title: label}, icon(tab), label))));
       cards.append(card);
-      new Chart(spark, {type: 'line', data: {labels: p.spark.map((_, i) => i), datasets: [{data: p.spark, borderColor: series(1), borderWidth: 1.5, pointRadius: 0, tension: 0.3}]},
-        options: {responsive: true, maintainAspectRatio: false, animation: false, events: [], plugins: {legend: {display: false}, tooltip: {enabled: false}},
-          scales: {x: {display: false}, y: {display: false, beginAtZero: true}}}});
+      for (const m of minis) miniChart(m.canvas, p.daily || [], m.key, series(m.color));
     }
   };
   $('#ov-search').addEventListener('input', e => draw(e.target.value));
   draw('');
+}
+
+// Card mini chart: one metric per day. On short periods (<= 14 days) every day gets a point and a tiny value above it.
+const valueLabels = {
+  id: 'valueLabels',
+  afterDatasetsDraw(chart, _, opts) {
+    if (!opts.show) return;
+    const {ctx, chartArea} = chart;
+    const meta = chart.getDatasetMeta(0);
+    ctx.save();
+    ctx.font = '9.5px system-ui, sans-serif';
+    ctx.fillStyle = css('--text-secondary');
+    ctx.textBaseline = 'bottom';
+    let lastRight = -Infinity;
+    meta.data.forEach((pt, i) => {
+      const v = chart.data.datasets[0].data[i];
+      if (v == null) return;
+      const text = compact(v);
+      const w = ctx.measureText(text).width;
+      let x = pt.x - w / 2;
+      x = Math.max(chartArea.left - 6, Math.min(x, chartArea.right + 6 - w));
+      if (x < lastRight + 3) return; // never draw over the previous label
+      ctx.fillText(text, x, pt.y - 4);
+      lastRight = x + w;
+    });
+    ctx.restore();
+  },
+};
+function compact(v) {
+  if (v >= 10000) return (v / 1000).toFixed(v >= 100000 ? 0 : 1).replace('.', ',') + 'k';
+  return num(v);
+}
+function miniChart(canvas, daily, key, color) {
+  const short = daily.length <= 14;
+  return new Chart(canvas, {
+    type: 'line',
+    data: {labels: daily.map(d => d.day), datasets: [{data: daily.map(d => d[key]), borderColor: color, backgroundColor: color, borderWidth: 1.5,
+      pointRadius: short ? 2.5 : 0, pointBorderWidth: 0, tension: short ? 0 : 0.3}]},
+    plugins: [valueLabels],
+    options: {responsive: true, maintainAspectRatio: false, animation: false, events: [],
+      layout: {padding: {top: short ? 14 : 2, left: 6, right: 6, bottom: 2}},
+      plugins: {legend: {display: false}, tooltip: {enabled: false}, valueLabels: {show: short}},
+      scales: {x: {display: false}, y: {display: false, beginAtZero: false, grace: '5%'}}},
+  });
 }
 
 // ---------- project ----------
