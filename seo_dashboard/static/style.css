@@ -36,7 +36,7 @@ main { max-width: 1320px; margin: 0 auto; padding: 16px 24px 48px; }
 .filters label { display: flex; gap: 6px; align-items: center; color: var(--text-secondary); }
 .back { margin-right: 8px; }
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; }
-.card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 14px; padding: 14px 16px; color: inherit; display: flex; flex-direction: column; gap: 8px; }
+.card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 14px; padding: 14px 16px; color: inherit; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .card:hover { border-color: var(--accent); }
 .card h3 { margin: 0; font-size: 16px; display: flex; justify-content: space-between; gap: 8px; }
 .card .props { color: var(--text-secondary); font-size: 12px; }
@@ -157,7 +157,9 @@ tr.lost td.dom a { text-decoration: line-through; color: var(--text-secondary); 
 #p-top tbody tr:hover td { background: var(--bg); }
 #p-top tbody tr.picked td { background: var(--bg); }
 #p-top tbody tr.picked td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
-.minis { display: flex; flex-direction: column; gap: 2px; }
-.mini { display: grid; grid-template-columns: 52px 1fr; align-items: center; }
-.mini > span { font-size: 11px; color: var(--text-secondary); }
-.mini .canvas { height: 46px; }
+.minis { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.mini { min-width: 0; }
+.mini > span { display: block; font-size: 11px; line-height: 14px; color: var(--text-secondary); }
+/* Chart.js sizes the canvas from its parent: the parent must be allowed to shrink, or the chart spills past the card. */
+.mini .canvas { position: relative; width: 100%; min-width: 0; height: 50px; overflow: hidden; }
+.mini .canvas canvas { display: block; max-width: 100%; }

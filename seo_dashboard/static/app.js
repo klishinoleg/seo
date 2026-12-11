@@ -132,24 +132,25 @@ const valueLabels = {
   id: 'valueLabels',
   afterDatasetsDraw(chart, _, opts) {
     if (!opts.show) return;
-    const {ctx, chartArea} = chart;
+    const {ctx} = chart;
     const meta = chart.getDatasetMeta(0);
     ctx.save();
-    ctx.font = '9.5px system-ui, sans-serif';
+    ctx.font = '9px system-ui, sans-serif';
     ctx.fillStyle = css('--text-secondary');
     ctx.textBaseline = 'bottom';
-    let lastRight = -Infinity;
-    meta.data.forEach((pt, i) => {
+    // Right to left, so the latest day always keeps its value; a label that would touch its right neighbour is skipped.
+    let nextLeft = Infinity;
+    for (let i = meta.data.length - 1; i >= 0; i--) {
       const v = chart.data.datasets[0].data[i];
-      if (v == null) return;
+      if (v == null) continue;
+      const pt = meta.data[i];
       const text = compact(v);
       const w = ctx.measureText(text).width;
-      let x = pt.x - w / 2;
-      x = Math.max(chartArea.left - 6, Math.min(x, chartArea.right + 6 - w));
-      if (x < lastRight + 3) return; // never draw over the previous label
-      ctx.fillText(text, x, pt.y - 4);
-      lastRight = x + w;
-    });
+      const x = Math.max(1, Math.min(pt.x - w / 2, chart.width - 1 - w)); // keep the whole label inside the canvas
+      if (x + w > nextLeft - 4) continue;
+      ctx.fillText(text, x, Math.max(10, pt.y - 4));
+      nextLeft = x;
+    }
     ctx.restore();
   },
 };
@@ -165,7 +166,7 @@ function miniChart(canvas, daily, key, color) {
       pointRadius: short ? 2.5 : 0, pointBorderWidth: 0, tension: short ? 0 : 0.3}]},
     plugins: [valueLabels],
     options: {responsive: true, maintainAspectRatio: false, animation: false, events: [],
-      layout: {padding: {top: short ? 14 : 2, left: 6, right: 6, bottom: 2}},
+      layout: {padding: {top: short ? 13 : 2, left: 4, right: 4, bottom: 3}},
       plugins: {legend: {display: false}, tooltip: {enabled: false}, valueLabels: {show: short}},
       scales: {x: {display: false}, y: {display: false, beginAtZero: false, grace: '5%'}}},
   });
