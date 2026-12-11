@@ -226,11 +226,16 @@ def _domain_table(conn: sqlite3.Connection, sites: list[str], since: str) -> dic
               UNION ALL SELECT domain, day FROM link_first_seen WHERE site_url IN ({marks}))
             GROUP BY domain""", [*sites, *sites])}
     latest = date.fromisoformat(latest_day)
+    # "New" = found in the latest links update: every current domain whose first-seen day is the
+    # most recent first-seen day of the project. They stay "new" until the next update brings
+    # newer domains. When all current domains share one first-seen day (first capture), none is new.
+    seen_days = {first_seen[d] for d in now if first_seen.get(d)}
+    newest_day = max(seen_days) if len(seen_days) > 1 else None
     rows = []
     for domain in sorted(set(now) | set(prev)):
         links_now, target = now.get(domain, (0, 0))
-        status = "lost" if domain not in now else ("new" if previous_day and domain not in prev else "")
         seen = first_seen.get(domain)
+        status = "lost" if domain not in now else ("new" if newest_day and seen == newest_day else "")
         rows.append({
             "domain": domain, "links": links_now, "target_pages": target, "status": status,
             "prev_links": prev[domain][0] if domain in prev else None,
@@ -240,7 +245,7 @@ def _domain_table(conn: sqlite3.Connection, sites: list[str], since: str) -> dic
         })
     rows.sort(key=lambda r: -r["links"])
     return {"domains": rows, "latest_day": latest_day, "previous_day": previous_day, "base_day": base_day,
-            "max_age": max((r["age_days"] or 0 for r in rows), default=0)}
+            "new_day": newest_day, "max_age": max((r["age_days"] or 0 for r in rows), default=0)}
 
 
 def indexing(conn: sqlite3.Connection, project_id: int, segment: str | None = None, days: int = 180) -> dict[str, Any]:
