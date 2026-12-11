@@ -7,7 +7,16 @@ const num = v => v === null || v === undefined ? '—' : fmt.format(Math.round(v
 const pct = v => v === null || v === undefined ? '—' : `${(v * 100).toFixed(1)}%`;
 const pos = v => v === null || v === undefined ? '—' : v.toFixed(1);
 const charts = new Map();
-const state = {days: 7, segment: '', dim: 'countries', metric: 'clicks', pick: null, lsort: {key: 'links', dir: -1}, lfilter: '', llost: true};
+// Overview card order: every option sorts descending.
+const SORTS = {
+  clicks: p => p.totals.clicks,
+  impressions: p => p.totals.impressions,
+  domains: p => p.links?.domain_count,
+  indexed: p => p.index?.indexed,
+};
+let savedSort = null;
+try { savedSort = localStorage.getItem('ov-sort'); } catch {}
+const state = {sort: SORTS[savedSort] ? savedSort : 'clicks', days: 7, segment: '', dim: 'countries', metric: 'clicks', pick: null, lsort: {key: 'links', dir: -1}, lfilter: '', llost: true};
 
 async function api(path, options) {
   const response = await fetch(path, options);
@@ -91,6 +100,7 @@ async function renderOverview() {
   view.replaceChildren($('#tpl-overview').content.cloneNode(true));
   $('#ov-days').value = String(state.days);
   $('#ov-days').addEventListener('change', e => { state.days = Number(e.target.value); renderOverview(); });
+  $('#ov-sort').value = state.sort;
   const status = await api('/api/status');
   if (!status.google_connected) {
     $('#setup').append(el('div', {class: 'setup'},
@@ -105,7 +115,9 @@ async function renderOverview() {
     cards.replaceChildren();
     const list = projects.filter(p => p.domain.includes(filter.toLowerCase()));
     if (!list.length) cards.append(el('div', {class: 'empty', text: projects.length ? 'Ничего не найдено' : 'Проектов пока нет. Подключите Google или загрузите данные из расширения.'}));
-    list.sort((a, b) => b.totals.clicks - a.totals.clicks);
+    const metric = SORTS[state.sort] || SORTS.clicks;
+    // Descending; projects without the value (no links / index data yet) go last, ties fall back to clicks.
+    list.sort((a, b) => (metric(b) ?? -1) - (metric(a) ?? -1) || b.totals.clicks - a.totals.clicks);
     for (const p of list) {
       const minis = [['clicks', 'Клики', 1], ['impressions', 'Показы', 2]].map(([key, label, color]) => ({key, label, color, canvas: el('canvas')}));
       const card = el('div', {class: 'card', onclick: e => { if (!e.target.closest('a')) location.hash = `#/p/${p.id}/perf`; }},
@@ -124,6 +136,11 @@ async function renderOverview() {
     }
   };
   $('#ov-search').addEventListener('input', e => draw(e.target.value));
+  $('#ov-sort').addEventListener('change', e => {
+    state.sort = e.target.value;
+    try { localStorage.setItem('ov-sort', state.sort); } catch {}
+    draw($('#ov-search').value);
+  });
   draw('');
 }
 
