@@ -44,6 +44,8 @@ main { max-width: 1320px; margin: 0 auto; padding: 16px 24px 48px; }
 .metric b { display: block; font-size: 20px; font-variant-numeric: tabular-nums; }
 .metric span { color: var(--text-secondary); font-size: 12px; }
 .delta { font-size: 12px; font-weight: 600; margin-left: 4px; }
+.gain { font-size: 13px; font-weight: 600; margin-left: 6px; color: var(--text-secondary); opacity: .7; }
+.gain.up { color: var(--good); opacity: 1; }
 .delta.up { color: var(--good); } .delta.down { color: var(--bad); }
 .pill { font-size: 11px; padding: 2px 8px; border-radius: 10px; border: 1px solid var(--border); color: var(--text-secondary); white-space: nowrap; }
 .pill.hot { border-color: var(--series-2); color: var(--text-primary); }

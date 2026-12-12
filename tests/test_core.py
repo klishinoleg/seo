@@ -256,3 +256,23 @@ def test_link_history_import_rebuilds_updates(conn, settings):
     # Importing again changes nothing.
     again = ingest_link_history(conn, settings, {"resource_id": site, "days": [{"captured_at": "2026-11-01T09:00:00Z", "domains": []}]})
     assert again["imported_days"] == 0 and conn.execute("SELECT COUNT(*) FROM link_updates").fetchone()[0] == 2
+
+
+def test_overview_new_domains_match_links_table(conn, settings):
+    """The card's "+N" counts exactly the domains the links table tags "new", for all projects in one query."""
+    def snap(site, day, names):
+        ingest_links(conn, settings, {"resource_id": site, "captured_at": f"{day}T10:00:00Z", "total_links": len(names),
+                                      "domains": [{"domain": d, "links": 1, "target_pages": 1} for d in names]})
+    snap("sc-domain:example.com", "2026-12-01", ["a.com", "b.com"])
+    snap("sc-domain:example.com", "2026-12-04", ["a.com", "c.com", "d.com"])
+    snap("sc-domain:example.com", "2026-12-05", ["a.com", "c.com", "d.com"])  # no newer domains: c, d stay new
+    snap("https://other.org/", "2026-12-03", ["x.com", "y.com"])              # first capture only: nothing new
+    snap("https://third.net/", "2026-12-01", ["x.com"])
+    snap("https://third.net/", "2026-12-06", ["x.com", "z.com"])
+    overview = {p["domain"]: p for p in queries.projects_overview(conn, days=7)}
+    assert overview["example.com"]["new_domains"] == {"count": 2, "day": "2026-12-04", "latest_day": "2026-12-05"}
+    assert overview["other.org"]["new_domains"] == {"count": 0, "day": None, "latest_day": "2026-12-03"}
+    assert overview["third.net"]["new_domains"]["count"] == 1
+    for p in overview.values():
+        table = queries.links(conn, p["id"], days=3650)["domains"]
+        assert p["new_domains"]["count"] == sum(r["status"] == "new" for r in table)

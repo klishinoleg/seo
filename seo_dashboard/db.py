@@ -64,6 +64,8 @@ CREATE TABLE IF NOT EXISTS link_domains (
     target_pages  INTEGER NOT NULL,
     PRIMARY KEY (snapshot_id, domain)
 );
+-- Lets "first seen" look up one domain's history instead of scanning every snapshot.
+CREATE INDEX IF NOT EXISTS link_domains_domain ON link_domains(domain, snapshot_id);
 
 -- "Link update": the day the Links report changed compared with the previous snapshot.
 -- Earliest moment a referring domain was observed, including partial captures kept by the

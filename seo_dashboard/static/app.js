@@ -95,6 +95,14 @@ function lineChart(id, labels, datasets, options = {}) {
 }
 
 // ---------- overview ----------
+// Referring domains first seen in the project's latest links update (same rule as the green "new" chip).
+function newDomains(info) {
+  if (!info) return null;
+  const when = info.day ? ` (впервые замечены ${shortDay(info.day)})` : '';
+  return el('span', {class: `gain${info.count ? ' up' : ''}`, text: `+${num(info.count)}`,
+    title: info.count ? `Новых доменов-доноров в последнем апдейте ссылок${when}` : 'В последнем апдейте ссылок новых доменов-доноров нет'});
+}
+
 async function renderOverview() {
   const view = $('#view');
   view.replaceChildren($('#tpl-overview').content.cloneNode(true));
@@ -126,7 +134,7 @@ async function renderOverview() {
         el('div', {class: 'row'},
           el('div', {class: 'metric'}, el('b', {}, num(p.totals.clicks), delta(p.totals.clicks, p.previous.clicks)), el('span', {text: 'клики'})),
           el('div', {class: 'metric'}, el('b', {}, num(p.totals.impressions), delta(p.totals.impressions, p.previous.impressions)), el('span', {text: 'показы'})),
-          el('div', {class: 'metric'}, el('b', {text: num(p.links?.domain_count)}), el('span', {text: 'домены-доноры'})),
+          el('div', {class: 'metric'}, el('b', {}, num(p.links?.domain_count), newDomains(p.new_domains)), el('span', {text: 'домены-доноры'})),
           el('div', {class: 'metric'}, el('b', {text: num(p.index?.indexed)}), el('span', {text: 'в индексе'}))),
         el('div', {class: 'minis'}, ...minis.map(m => el('div', {class: 'mini'}, el('span', {text: m.label}), el('div', {class: 'canvas'}, m.canvas)))),
         el('nav', {class: 'card-links', 'aria-label': `Разделы ${p.domain}`},
