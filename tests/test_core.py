@@ -182,7 +182,26 @@ def test_link_domain_table(conn, settings):
     assert (by["a.com"]["links"], by["a.com"]["delta"], by["a.com"]["age_days"], by["a.com"]["status"]) == (7, 2, 4, "")
     assert (by["c.com"]["status"], by["c.com"]["delta"], by["c.com"]["first_seen"], by["c.com"]["age_days"]) == ("new", 2, "2026-12-05", 0)
     assert (by["b.com"]["status"], by["b.com"]["links"], by["b.com"]["delta"]) == ("lost", 0, -3)
-    assert data["max_age"] == 4
+    assert data["max_age"] == 4 and data["new_day"] == "2026-12-05"
+    # The next day brings no new domains: c.com keeps its "new" tag until a newer domain shows up.
+    ingest_links(conn, settings, {"resource_id": site, "captured_at": "2026-12-06T10:00:00Z", "total_links": 9,
+                                  "domains": [{"domain": "a.com", "links": 7, "target_pages": 1}, {"domain": "c.com", "links": 2, "target_pages": 1}]})
+    by = {r["domain"]: r for r in queries.links(conn, pid, days=3650)["domains"]}
+    assert (by["c.com"]["status"], by["a.com"]["status"]) == ("new", "")
+    ingest_links(conn, settings, {"resource_id": site, "captured_at": "2026-12-08T10:00:00Z", "total_links": 10,
+                                  "domains": [{"domain": "a.com", "links": 7, "target_pages": 1}, {"domain": "c.com", "links": 2, "target_pages": 1},
+                                              {"domain": "d.com", "links": 1, "target_pages": 1}]})
+    by = {r["domain"]: r for r in queries.links(conn, pid, days=3650)["domains"]}
+    assert (by["d.com"]["status"], by["c.com"]["status"]) == ("new", "")
+
+
+def test_no_new_tag_on_first_capture(conn, settings):
+    site = "sc-domain:example.com"
+    ingest_links(conn, settings, {"resource_id": site, "captured_at": "2026-12-01T10:00:00Z", "total_links": 8,
+                                  "domains": [{"domain": "a.com", "links": 5}, {"domain": "b.com", "links": 3}]})
+    pid = conn.execute("SELECT id FROM projects WHERE domain='example.com'").fetchone()[0]
+    data = queries.links(conn, pid, days=3650)
+    assert data["new_day"] is None and all(r["status"] == "" for r in data["domains"])
 
 
 def test_breakdown_by_country_per_day(conn, settings):
