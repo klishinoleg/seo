@@ -159,7 +159,7 @@ def _report_properties(conn: sqlite3.Connection, project_id: int, segment: str |
         if rows:
             return rows, True
     domain_rows = [r[0] for r in conn.execute(
-        "SELECT site_url FROM properties WHERE project_id=? AND kind='domain'", (project_id,))]
+        "SELECT site_url FROM properties WHERE project_id=? AND kind='domain' ORDER BY rowid", (project_id,))]
     if domain_rows:
         return domain_rows[:1], not segment
     return [r[0] for r in conn.execute("SELECT site_url FROM properties WHERE project_id=?", (project_id,))], not segment
@@ -267,8 +267,58 @@ def indexing(conn: sqlite3.Connection, project_id: int, segment: str | None = No
     return {"sites": sites, "exact": exact, "gsc": sites[0], "series": series, "reasons": reasons, "latest": latest}
 
 
+def new_domains_by_project(conn: sqlite3.Connection) -> dict[int, dict[str, Any]]:
+    """Referring domains found in each project's latest links update, for every project at once.
+
+    Same rule as the green "new" chip of the links table: among the domains of the latest snapshot,
+    those whose first-seen day is the newest first-seen day. One query for all projects; first-seen
+    days are looked up per current domain through the link_domains(domain) index.
+    """
+    sites: dict[int, list[str]] = {}
+    has_domain: set[int] = set()
+    for pid, site, kind in conn.execute("SELECT project_id, site_url, kind FROM properties ORDER BY rowid"):
+        # Mirrors _report_properties(segment=None): the first domain property, else every property.
+        if kind == "domain":
+            if pid not in has_domain:
+                has_domain.add(pid)
+                sites[pid] = [site]
+        elif pid not in has_domain:
+            sites.setdefault(pid, []).append(site)
+    pairs = [(pid, site) for pid, urls in sites.items() for site in urls]
+    if not pairs:
+        return {}
+    values = ",".join("(?,?)" for _ in pairs)
+    rows = conn.execute(
+        f"""WITH sel(pid, site) AS (VALUES {values}),
+            latest AS (SELECT sel.pid, MAX(s.day) day FROM sel JOIN link_snapshots s ON s.site_url=sel.site GROUP BY sel.pid),
+            cur AS (SELECT DISTINCT sel.pid, d.domain FROM latest
+                    JOIN sel ON sel.pid=latest.pid
+                    JOIN link_snapshots s ON s.site_url=sel.site AND s.day=latest.day
+                    JOIN link_domains d ON d.snapshot_id=s.id),
+            seen AS (SELECT cur.pid, MIN(
+                       (SELECT MIN(s.day) FROM link_domains d JOIN link_snapshots s ON s.id=d.snapshot_id
+                          JOIN sel ON sel.site=s.site_url AND sel.pid=cur.pid WHERE d.domain=cur.domain),
+                       COALESCE((SELECT MIN(f.day) FROM link_first_seen f JOIN sel ON sel.site=f.site_url AND sel.pid=cur.pid
+                                 WHERE f.domain=cur.domain), '9999-12-31')) day
+                     FROM cur)
+            SELECT seen.pid, latest.day latest_day, seen.day, COUNT(*) n FROM seen JOIN latest ON latest.pid=seen.pid
+            GROUP BY seen.pid, seen.day""", [v for pair in pairs for v in pair]).fetchall()
+    out: dict[int, dict[str, Any]] = {}
+    for pid, latest_day, day, n in rows:
+        cur = out.setdefault(pid, {"latest_day": latest_day, "days": {}})
+        cur["days"][day] = n
+    result = {}
+    for pid, info in out.items():
+        days = info["days"]
+        # A single first-seen day means the first capture: nothing is "new" yet.
+        newest = max(days) if len(days) > 1 else None
+        result[pid] = {"count": days[newest] if newest else 0, "day": newest, "latest_day": info["latest_day"]}
+    return result
+
+
 def projects_overview(conn: sqlite3.Connection, days: int = 28) -> list[dict[str, Any]]:
     out = []
+    new_domains = new_domains_by_project(conn)
     for project in conn.execute("SELECT id, domain FROM projects ORDER BY domain").fetchall():
         pid = project["id"]
         perf = performance(conn, pid, days=days, top=0)
@@ -285,7 +335,7 @@ def projects_overview(conn: sqlite3.Connection, days: int = 28) -> list[dict[str
             "spark": [r["clicks"] for r in perf["series"]],
             "daily": [{"day": r["day"], "clicks": r["clicks"], "impressions": r["impressions"]} for r in perf["series"]],
             "links": last_links, "last_update": link_data["updates"][0]["day"] if link_data["updates"] else None,
-            "index": last_index,
+            "index": last_index, "new_domains": new_domains.get(pid),
         })
     return out
 
