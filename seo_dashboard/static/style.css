@@ -38,8 +38,24 @@ main { max-width: 1320px; margin: 0 auto; padding: 16px 24px 48px; }
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; }
 .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 14px; padding: 14px 16px; color: inherit; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .card:hover { border-color: var(--accent); }
-.card h3 { margin: 0; font-size: 16px; display: flex; justify-content: space-between; gap: 8px; }
-.card .props { color: var(--text-secondary); font-size: 12px; }
+.card h3 { margin: 0; font-size: 16px; line-height: 24px; display: flex; justify-content: space-between; align-items: center; gap: 8px; min-width: 0; }
+.card h3 a { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card h3 .pill { flex: none; }
+.card .props { color: var(--text-secondary); font-size: 12px; line-height: 16px; height: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: -4px; }
+/* Card metrics: always a 2 x 2 grid of equal tiles, so every card has the same height and the numbers line up. */
+.m-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 2px 0 4px; }
+.m-tile { --m: var(--series-1); min-width: 0; padding: 8px 9px; border-radius: 10px; border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--m) 6%, var(--surface-1)); }
+.m-clicks { --m: var(--series-1); } .m-impressions { --m: var(--series-2); }
+.m-domains { --m: var(--series-3); } .m-indexed { --m: var(--series-7); }
+.m-head { display: flex; align-items: center; gap: 5px; height: 18px; min-width: 0; }
+.m-ico { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 5px;
+  color: var(--m); background: color-mix(in srgb, var(--m) 16%, transparent); }
+.m-ico svg { width: 12px; height: 12px; }
+.m-label { min-width: 0; color: var(--text-secondary); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.m-delta { height: 16px; line-height: 16px; font-size: 12px; white-space: nowrap; }
+.m-delta .delta, .m-delta .gain { margin-left: 0; font-size: 12px; }
+.m-value { display: block; margin-top: 3px; font-size: 20px; line-height: 24px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .card .row { display: flex; gap: 18px; flex-wrap: wrap; }
 .metric b { display: block; font-size: 20px; font-variant-numeric: tabular-nums; }
 .metric span { color: var(--text-secondary); font-size: 12px; }
