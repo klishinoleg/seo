@@ -57,6 +57,21 @@ const ICONS = {
   links: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>',
   index: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/><path d="m9 15 2 2 4-4"/></svg>',
 };
+// Card metric icons (stroke style, same as ICONS).
+const METRIC_ICONS = {
+  clicks: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 9 5 12 1.8-5.2L21 14Z"/><path d="M7.2 2.2 8 5.1"/><path d="m5.1 8-2.9-.8"/><path d="M14 4.1 12 6"/><path d="m6 12-1.9 2"/></svg>',
+  impressions: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>',
+  domains: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15 15 0 0 1 0 20 15 15 0 0 1 0-20Z"/></svg>',
+  indexed: ICONS.index,
+};
+function metricTile(kind, label, value, badge, hint) {
+  const ico = el('span', {class: 'm-ico', 'aria-hidden': 'true'});
+  ico.innerHTML = METRIC_ICONS[kind];
+  return el('div', {class: `m-tile m-${kind}`, title: hint || label},
+    el('div', {class: 'm-head'}, ico, el('span', {class: 'm-label', text: label})),
+    el('b', {class: 'm-value', text: value}),
+    el('div', {class: 'm-delta'}, badge || '\u00a0'));
+}
 const TABS = {perf: 'Эффективность', links: 'Ссылки', index: 'Индексирование'};
 function icon(name) { const span = el('span', {class: 'ico', 'aria-hidden': 'true'}); span.innerHTML = ICONS[name]; return span; }
 const GSC_PAGES = {perf: 'performance/search-analytics', links: 'links', index: 'index'};
@@ -129,13 +144,13 @@ async function renderOverview() {
     for (const p of list) {
       const minis = [['clicks', 'Клики', 1], ['impressions', 'Показы', 2]].map(([key, label, color]) => ({key, label, color, canvas: el('canvas')}));
       const card = el('div', {class: 'card', onclick: e => { if (!e.target.closest('a')) location.hash = `#/p/${p.id}/perf`; }},
-        el('h3', {}, el('a', {href: `#/p/${p.id}/perf`, text: p.domain}), p.last_update ? el('span', {class: 'pill hot', text: `🔗 апдейт ${shortDay(p.last_update)}`}) : null),
-        el('div', {class: 'props', text: `${p.properties.length} ресурс(ов)${p.segments.length ? ` · поддомены: ${p.segments.slice(0, 4).join(', ')}${p.segments.length > 4 ? '…' : ''}` : ''}`}),
-        el('div', {class: 'row'},
-          el('div', {class: 'metric'}, el('b', {}, num(p.totals.clicks), delta(p.totals.clicks, p.previous.clicks)), el('span', {text: 'клики'})),
-          el('div', {class: 'metric'}, el('b', {}, num(p.totals.impressions), delta(p.totals.impressions, p.previous.impressions)), el('span', {text: 'показы'})),
-          el('div', {class: 'metric'}, el('b', {}, num(p.links?.domain_count), newDomains(p.new_domains)), el('span', {text: 'домены-доноры'})),
-          el('div', {class: 'metric'}, el('b', {text: num(p.index?.indexed)}), el('span', {text: 'в индексе'}))),
+        el('h3', {}, el('a', {href: `#/p/${p.id}/perf`, text: p.domain, title: p.domain}), p.last_update ? el('span', {class: 'pill hot', text: `🔗 апдейт ${shortDay(p.last_update)}`}) : null),
+        el('div', {class: 'props', title: p.segments.join(', '), text: p.segments.length ? `поддомены: ${p.segments.join(', ')}` : '\u00a0'}),
+        el('div', {class: 'm-grid'},
+          metricTile('clicks', 'клики', num(p.totals.clicks), delta(p.totals.clicks, p.previous.clicks)),
+          metricTile('impressions', 'показы', num(p.totals.impressions), delta(p.totals.impressions, p.previous.impressions)),
+          metricTile('domains', 'домены', num(p.links?.domain_count), newDomains(p.new_domains), 'домены-доноры'),
+          metricTile('indexed', 'в индексе', num(p.index?.indexed))),
         el('div', {class: 'minis'}, ...minis.map(m => el('div', {class: 'mini'}, el('span', {text: m.label}), el('div', {class: 'canvas'}, m.canvas)))),
         el('nav', {class: 'card-links', 'aria-label': `Разделы ${p.domain}`},
           ...Object.entries(TABS).map(([tab, label]) => el('a', {href: `#/p/${p.id}/${tab}`, title: label}, icon(tab), label))));
