@@ -64,10 +64,11 @@ const METRIC_ICONS = {
   domains: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15 15 0 0 1 0 20 15 15 0 0 1 0-20Z"/></svg>',
   indexed: ICONS.index,
 };
-function metricTile(kind, label, value, badge, hint) {
+// A tile is also the way into its section of the project (clicks/impressions → perf, domains → links, indexed → index).
+function metricTile(kind, label, value, badge, hint, href) {
   const ico = el('span', {class: 'm-ico', 'aria-hidden': 'true'});
   ico.innerHTML = METRIC_ICONS[kind];
-  return el('div', {class: `m-tile m-${kind}`, title: hint || label},
+  return el(href ? 'a' : 'div', {class: `m-tile m-${kind}`, title: hint || label, ...(href ? {href} : {})},
     el('div', {class: 'm-head'}, ico, el('span', {class: 'm-label', text: label})),
     el('b', {class: 'm-value', text: value}),
     el('div', {class: 'm-delta'}, badge || '\u00a0'));
@@ -147,13 +148,11 @@ async function renderOverview() {
         el('h3', {}, el('a', {href: `#/p/${p.id}/perf`, text: p.domain, title: p.domain}), p.last_update ? el('span', {class: 'pill hot', text: `🔗 апдейт ${shortDay(p.last_update)}`}) : null),
         el('div', {class: 'props', title: p.segments.join(', '), text: p.segments.length ? `поддомены: ${p.segments.join(', ')}` : '\u00a0'}),
         el('div', {class: 'm-grid'},
-          metricTile('clicks', 'клики', num(p.totals.clicks), delta(p.totals.clicks, p.previous.clicks)),
-          metricTile('impressions', 'показы', num(p.totals.impressions), delta(p.totals.impressions, p.previous.impressions)),
-          metricTile('domains', 'домены', num(p.links?.domain_count), newDomains(p.new_domains), 'домены-доноры'),
-          metricTile('indexed', 'в индексе', num(p.index?.indexed))),
-        el('div', {class: 'minis'}, ...minis.map(m => el('div', {class: 'mini'}, el('span', {text: m.label}), el('div', {class: 'canvas'}, m.canvas)))),
-        el('nav', {class: 'card-links', 'aria-label': `Разделы ${p.domain}`},
-          ...Object.entries(TABS).map(([tab, label]) => el('a', {href: `#/p/${p.id}/${tab}`, title: label}, icon(tab), label))));
+          metricTile('clicks', 'клики', num(p.totals.clicks), delta(p.totals.clicks, p.previous.clicks), 'Клики — открыть «Эффективность»', `#/p/${p.id}/perf`),
+          metricTile('impressions', 'показы', num(p.totals.impressions), delta(p.totals.impressions, p.previous.impressions), 'Показы — открыть «Эффективность»', `#/p/${p.id}/perf`),
+          metricTile('domains', 'домены', num(p.links?.domain_count), newDomains(p.new_domains), 'Домены-доноры — открыть «Ссылки»', `#/p/${p.id}/links`),
+          metricTile('indexed', 'в индексе', num(p.index?.indexed), null, 'Страницы в индексе — открыть «Индексирование»', `#/p/${p.id}/index`)),
+        el('div', {class: 'minis'}, ...minis.map(m => el('div', {class: 'mini'}, el('span', {text: m.label}), el('div', {class: 'canvas'}, m.canvas)))));
       cards.append(card);
       for (const m of minis) miniChart(m.canvas, p.daily || [], m.key, series(m.color));
     }
