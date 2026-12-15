@@ -485,6 +485,10 @@ function loadIndex(index) {
 }
 
 // ---------- feed & sync ----------
+function plural(n, one, few, many) {
+  const m10 = n % 10, m100 = n % 100;
+  return m10 === 1 && m100 !== 11 ? one : m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14) ? few : many;
+}
 // "15.12.2026" over "02:14" for the compact header stamps.
 function stamp(iso, dateId, timeId) {
   const d = iso ? new Date(iso) : null;
@@ -495,6 +499,13 @@ async function loadFeed() {
   const feed = await api('/api/link-updates/days?limit=50');
   stamp(feed.last_check, '#lk-date', '#lk-time');
   $('#feed-check').textContent = feed.last_check ? `Последняя проверка ссылок: ${new Date(feed.last_check).toLocaleString('ru-RU')}` : 'Ссылки ещё не проверялись.';
+  const last = feed.days[0];
+  $('#last-update').hidden = !last;
+  if (last) {
+    $('#lu-date').textContent = last.day.split('-').reverse().join('.');
+    $('#lu-count').textContent = `(${last.count} ${plural(last.count, 'сайт', 'сайта', 'сайтов')})`;
+    $('#last-update').title = last.sites.join(', ');
+  }
   $('#feed-rows').replaceChildren(...(feed.days.length ? feed.days.map(d => el('tr', {},
     el('td', {}, el('div', {text: d.day.split('-').reverse().join('.')}), el('div', {class: 'sites', text: d.sites.join(', ')})),
     el('td', {class: 'num', text: d.count}))) : [el('tr', {}, el('td', {colspan: 2, class: 'muted', text: 'Пока апдейтов нет.'}))]));
