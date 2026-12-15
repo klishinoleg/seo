@@ -352,4 +352,26 @@ def link_feed(conn: sqlite3.Connection, limit: int = 100) -> dict[str, Any]:
                   SUM(u.lost_domains) lost_domains, SUM(u.delta_links) delta_links
            FROM link_updates u JOIN properties p ON p.site_url=u.site_url
            GROUP BY u.day ORDER BY u.day DESC LIMIT 60"""))
-    return {"updates": updates, "unseen": unseen, "by_day": by_day}
+    return {"updates": updates, "unseen": unseen, "by_day": by_day,
+            "days": link_update_days(conn), "last_check": last_links_check(conn)}
+
+
+def last_links_check(conn: sqlite3.Connection) -> str | None:
+    """When the extension last uploaded a links snapshot (ISO time with offset)."""
+    return conn.execute("SELECT MAX(captured_at) FROM link_snapshots").fetchone()[0]
+
+
+def link_update_days(conn: sqlite3.Connection, limit: int = 50) -> list[dict[str, Any]]:
+    """Link updates grouped by day: which projects changed that day, newest day first.
+
+    A project with several properties (sc-domain: and https://) counts once a day.
+    """
+    rows = conn.execute(
+        """SELECT u.day, pr.domain FROM link_updates u
+           JOIN properties p ON p.site_url=u.site_url JOIN projects pr ON pr.id=p.project_id
+           WHERE u.day IN (SELECT DISTINCT day FROM link_updates ORDER BY day DESC LIMIT ?)
+           GROUP BY u.day, pr.id ORDER BY u.day DESC, pr.domain""", (limit,)).fetchall()
+    days: dict[str, list[str]] = {}
+    for day, domain in rows:
+        days.setdefault(day, []).append(domain)
+    return [{"day": day, "count": len(sites), "sites": sites} for day, sites in days.items()]

@@ -485,25 +485,31 @@ function loadIndex(index) {
 }
 
 // ---------- feed & sync ----------
+// "15.12.2026" over "02:14" for the compact header stamps.
+function stamp(iso, dateId, timeId) {
+  const d = iso ? new Date(iso) : null;
+  $(dateId).textContent = d ? d.toLocaleDateString('ru-RU', {day: '2-digit', month: '2-digit', year: 'numeric'}) : '—';
+  $(timeId).textContent = d ? d.toLocaleTimeString('ru-RU', {hour: '2-digit', minute: '2-digit'}) : '';
+}
 async function loadFeed() {
-  const feed = await api('/api/link-updates?limit=100');
-  const badge = $('#feed-badge');
-  badge.hidden = !feed.unseen; badge.textContent = feed.unseen;
-  const wide = feed.by_day.filter(d => d.projects > 1).slice(0, 5);
-  $('#feed-days').textContent = wide.length ? `Вероятные апдейты Google (изменилось несколько проектов в один день): ${wide.map(d => `${d.day} — ${d.projects} проект.`).join('; ')}` : '';
-  $('#feed-list').replaceChildren(...(feed.updates.length ? feed.updates.map(u => el('li', {class: u.seen ? '' : 'unseen'},
-    el('a', {href: `#/p/${u.project_id}`, text: u.project}), ` · ${u.day}: +${u.new_domains} / −${u.lost_domains} доменов, ${u.changed_domains} изм.` +
-    (u.delta_total !== null ? `, всего ссылок ${u.delta_total > 0 ? '+' : ''}${fmt.format(u.delta_total)}` : ''),
-    el('div', {class: 'muted', text: u.site_url}))) : [el('li', {class: 'muted', text: 'Пока апдейтов нет.'})]));
+  const feed = await api('/api/link-updates/days?limit=50');
+  stamp(feed.last_check, '#lk-date', '#lk-time');
+  $('#feed-check').textContent = feed.last_check ? `Последняя проверка ссылок: ${new Date(feed.last_check).toLocaleString('ru-RU')}` : 'Ссылки ещё не проверялись.';
+  $('#feed-rows').replaceChildren(...(feed.days.length ? feed.days.map(d => el('tr', {},
+    el('td', {}, el('div', {text: d.day.split('-').reverse().join('.')}), el('div', {class: 'sites', text: d.sites.join(', ')})),
+    el('td', {class: 'num', text: d.count}))) : [el('tr', {}, el('td', {colspan: 2, class: 'muted', text: 'Пока апдейтов нет.'}))]));
 }
 async function loadStatus() {
   const s = await api('/api/status');
   const last = s.last_sync;
   const button = $('#sync-status');
   button.classList.toggle('running', s.sync_running);
-  button.replaceChildren(...(s.sync_running ? [el('span', {class: 'spin'}), ' Идёт загрузка из API — подробнее'] : [
-    s.sync_error ? `Ошибка: ${s.sync_error.slice(0, 120)}` :
-    last ? `API: ${new Date(last.started_at).toLocaleString('ru-RU')}${last.ok ? '' : ' (с ошибками)'}` : 'API ещё не загружался']));
+  button.classList.toggle('bad', !!s.sync_error || (last && !last.ok && !s.sync_running));
+  stamp(last?.started_at, '#st-date', '#st-time');
+  if (s.sync_running) $('#st-time').textContent = 'загрузка…';
+  button.title = s.sync_error ? `Ошибка: ${s.sync_error.slice(0, 200)}` :
+    'Статистика из API: последняя загрузка. Нажмите, чтобы увидеть ход обновления';
+  if (s.last_links_check !== undefined) stamp(s.last_links_check, '#lk-date', '#lk-time');
   $('#sync-now').disabled = s.sync_running || !s.google_connected;
   if (s.sync_running) watchSync();
   return s;
@@ -577,7 +583,7 @@ $('#sync-status').addEventListener('click', openProgress);
 $('#sd-close').addEventListener('click', () => $('#sync-dialog').close());
 $('#sd-ok').addEventListener('click', () => $('#sync-dialog').close());
 $('#feed-toggle').addEventListener('click', () => { $('#feed').hidden = !$('#feed').hidden; });
-$('#feed-seen').addEventListener('click', async () => { await api('/api/link-updates/seen', {method: 'POST'}); loadFeed(); });
+$('#feed-close').addEventListener('click', () => { $('#feed').hidden = true; });
 
 function showError(error) {
   $('#view').replaceChildren(el('div', {class: 'empty', text: `Ошибка: ${error.message}`}));

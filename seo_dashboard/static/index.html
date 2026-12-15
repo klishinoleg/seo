@@ -11,15 +11,19 @@
 <header class="top">
   <a href="#/" class="brand">SEO<span>·</span>Search Console</a>
   <div class="top-right">
-    <button id="feed-toggle" class="ghost" title="Ссылочные апдейты">🔗 Апдейты <b id="feed-badge" hidden></b></button>
-    <button id="sync-status" class="linklike muted" title="Показать ход обновления"></button>
+    <button id="sync-status" class="stamp" title="Статистика из API: последняя загрузка. Нажмите, чтобы увидеть ход обновления">
+      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19V5M4 19h16M8 15l3-4 3 2 5-6"/></svg>
+      <span class="when"><b id="st-date">—</b><small id="st-time"></small></span></button>
+    <button id="feed-toggle" class="stamp" title="Ссылки: последняя проверка расширением. Нажмите, чтобы увидеть апдейты по дням">
+      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>
+      <span class="when"><b id="lk-date">—</b><small id="lk-time"></small></span></button>
     <button id="sync-now">Обновить из API</button>
   </div>
 </header>
 <aside id="feed" class="feed" hidden>
-  <div class="feed-head"><h2>Ссылочные апдейты</h2><button id="feed-seen" class="ghost">Отметить прочитанными</button></div>
-  <div id="feed-days"></div>
-  <ol id="feed-list"></ol>
+  <div class="feed-head"><h2>Ссылочные апдейты</h2><button id="feed-close" class="ghost" aria-label="Закрыть">✕</button></div>
+  <p id="feed-check" class="muted small"></p>
+  <table class="feed-table"><thead><tr><th>Дата</th><th class="num">Сайтов</th></tr></thead><tbody id="feed-rows"></tbody></table>
 </aside>
 <main id="view"></main>
 <dialog id="sync-dialog" class="sync-dialog" aria-labelledby="sd-title">
