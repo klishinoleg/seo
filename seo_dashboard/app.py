@@ -132,6 +132,7 @@ def create_app(settings: Settings | None = None, scheduler: bool = True) -> Fast
             "client_secret": state.settings.client_secret_path.exists(),
             "sync_running": state.sync_running, "sync_error": state.sync_error,
             "last_sync": dict(last) if last else None,
+            "last_links_check": queries.last_links_check(c),
             "data_dir": str(state.settings.data_dir),
             "telegram": bool(state.settings.telegram_token and state.settings.telegram_chat_id),
             "sync_hour": state.settings.sync_hour,
@@ -175,6 +176,10 @@ def create_app(settings: Settings | None = None, scheduler: bool = True) -> Fast
     @app.get("/api/link-updates")
     def link_updates(limit: int = Query(100, ge=1, le=1000), c=Depends(conn)):
         return queries.link_feed(c, limit)
+
+    @app.get("/api/link-updates/days")
+    def link_update_days(limit: int = Query(50, ge=1, le=365), c=Depends(conn)):
+        return {"last_check": queries.last_links_check(c), "days": queries.link_update_days(c, limit)}
 
     @app.post("/api/link-updates/seen")
     def link_updates_seen(c=Depends(conn)):

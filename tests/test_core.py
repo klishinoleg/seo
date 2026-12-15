@@ -276,3 +276,19 @@ def test_overview_new_domains_match_links_table(conn, settings):
     for p in overview.values():
         table = queries.links(conn, p["id"], days=3650)["domains"]
         assert p["new_domains"]["count"] == sum(r["status"] == "new" for r in table)
+
+
+def test_link_update_days_group_projects_once(conn, settings):
+    def snap(site, day, domains):
+        ingest_links(conn, settings, {"resource_id": site, "captured_at": f"{day}T10:00:00Z",
+                                      "domains": [{"domain": d, "links": 1, "target_pages": 1} for d in domains]})
+    # One project seen through two properties, plus a second project.
+    for site in ("sc-domain:voice-school.com", "https://voice-school.com/", "sc-domain:other.org"):
+        snap(site, "2026-12-01", ["a.com"])
+        snap(site, "2026-12-02", ["a.com", "b.com"])
+    snap("sc-domain:other.org", "2026-12-03", ["a.com"])
+    days = queries.link_update_days(conn)
+    assert days == [{"day": "2026-12-03", "count": 1, "sites": ["other.org"]},
+                    {"day": "2026-12-02", "count": 2, "sites": ["other.org", "voice-school.com"]}]
+    assert queries.link_update_days(conn, limit=1) == days[:1]
+    assert queries.last_links_check(conn) == "2026-12-03T10:00:00+00:00"
