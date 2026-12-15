@@ -29,6 +29,12 @@ button.ghost { background: transparent; }
 .brand { font-weight: 700; font-size: 16px; color: var(--text-primary); }
 .brand span { color: var(--accent); margin: 0 4px; }
 .top-right { display: flex; align-items: center; gap: 10px; }
+.last-update { display: flex; flex-direction: column; align-items: flex-end; line-height: 1.15; padding: 2px 14px 2px 0; margin-right: 4px; border-right: 1px solid var(--border); cursor: default; user-select: none; }
+.last-update[hidden] { display: none; }
+.last-update .lu-label { font-size: 10px; letter-spacing: .06em; text-transform: uppercase; color: var(--text-secondary); }
+.last-update .lu-value { font-size: 17px; }
+.last-update .lu-value b { font-weight: 700; color: var(--good); }
+.last-update #lu-count { font-size: 13px; color: var(--text-secondary); }
 .stamp { display: inline-flex; align-items: center; gap: 7px; padding: 3px 10px 3px 8px; line-height: 1.15; background: transparent; }
 .stamp .ico { width: 18px; height: 18px; fill: none; stroke: var(--accent); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .stamp .when { display: flex; flex-direction: column; align-items: flex-start; }
